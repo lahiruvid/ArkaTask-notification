@@ -1,4 +1,4 @@
-# Starter deploy workflow. Push to main starts it.
+# Starter deploy workflow. Push to AWS starts it.
 # Replace the placeholders before this can assume a real role.
 # No static AWS access keys belong in this file.
 
@@ -7,7 +7,7 @@ name: deploy
 on:
   push:
     branches:
-      - main
+      - AWS
 
 permissions:
   id-token: write   # lets GitHub mint the OIDC token
