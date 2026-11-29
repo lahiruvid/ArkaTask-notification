@@ -12,7 +12,7 @@ name: deploy-oci
 on:
   push:
     branches:
-      - deploy-oci
+      - Oracle
   workflow_dispatch:
 
 concurrency:
