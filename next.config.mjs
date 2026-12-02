@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Static export → zip `out/` and upload to Cloudflare Pages
+  // Static export: `out/` is deployed to Cloudflare Pages.
+  // Redirects and response headers do not apply to a static export; public/_headers sets them.
   output: "export",
   images: { unoptimized: true },
   poweredByHeader: false,

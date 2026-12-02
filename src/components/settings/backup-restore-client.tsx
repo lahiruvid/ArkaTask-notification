@@ -14,7 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { verifyPassword } from "@/lib/auth";
+import { confirmAdminEmail } from "@/lib/auth";
 import {
   downloadDataJson,
   getLocalBackup,
@@ -125,8 +125,8 @@ export function BackupRestoreClient() {
   const unlockAdvanced = (e: FormEvent) => {
     e.preventDefault();
     setAdvancedError(null);
-    if (!verifyPassword(advancedPassword)) {
-      setAdvancedError("Wrong password.");
+    if (!confirmAdminEmail(advancedPassword)) {
+      setAdvancedError("That is not the Google email you are signed in with.");
       return;
     }
     setAdvancedUnlocked(true);
@@ -453,7 +453,7 @@ export function BackupRestoreClient() {
               Advanced restore points
             </h3>
             <p className="text-sm text-slate-600 mt-1">
-              Password required. These are extra snapshots — prefer{" "}
+              Retype your Google email to unlock. These are extra snapshots — prefer{" "}
               <strong>Full cloud backups</strong> above for normal recovery.
             </p>
             <ul className="mt-2 text-sm text-slate-600 list-disc pl-4 space-y-1">
@@ -474,11 +474,11 @@ export function BackupRestoreClient() {
         {!advancedUnlocked ? (
           <form onSubmit={unlockAdvanced} className="space-y-3 max-w-sm">
             <div className="space-y-1.5">
-              <Label htmlFor="advanced-restore-pass">Password</Label>
+              <Label htmlFor="advanced-restore-pass">Your Google email</Label>
               <Input
                 id="advanced-restore-pass"
-                type="password"
-                autoComplete="current-password"
+                type="email"
+                autoComplete="email"
                 value={advancedPassword}
                 onChange={(e) => setAdvancedPassword(e.target.value)}
                 required

@@ -76,7 +76,10 @@ export interface Property {
 export interface Employee {
   id: string;
   name: string;
+  /** Display and WhatsApp only. Never used to sign in. */
   phone: string | null;
+  /** Google (Gmail) address the employee signs in with. Copied to the Supabase allowlist. */
+  email?: string | null;
   color_code: string;
   archived?: boolean;
   created_at?: string;

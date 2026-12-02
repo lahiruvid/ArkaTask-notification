@@ -20,7 +20,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { Employee, Job, Property } from "@/types/database";
-import { verifyPassword } from "@/lib/auth";
+import { confirmAdminEmail } from "@/lib/auth";
 import {
   applyDefaultScheduleToDay,
   copyScheduleFromDayToDay,
@@ -39,7 +39,7 @@ import {
 } from "@/lib/store";
 import { cn, formatCurrency, parseLocalDate } from "@/lib/utils";
 
-/** Dates strictly older than 3 days require password to edit. */
+/** Dates strictly older than 3 days need the signed-in Google email retyped to edit. */
 const OLD_SCHEDULE_UNLOCK_KEY = "dclean_old_schedule_edit_v1";
 
 function historyEditCutoffKey(now = new Date()): string {
@@ -148,7 +148,7 @@ export function QuickAssign(_props: QuickAssignProps) {
   const isPast = dateKey < todayKeyStr;
   /** Past + today: always show removed (locked). Tomorrow+: only if already ticked. */
   const isPastOrToday = dateKey <= todayKeyStr;
-  /** Older than 3 days: edits need login password (unlocked for this tab session). */
+  /** Older than 3 days: edits need the Google email retyped (unlocked for this tab session). */
 
   const withHistoryPassword = useCallback(
     (action: () => void, opts?: { unlockOnly?: boolean }) => {
@@ -174,8 +174,8 @@ export function QuickAssign(_props: QuickAssignProps) {
   const confirmHistoryPassword = (e: FormEvent) => {
     e.preventDefault();
     setHistoryPwError(null);
-    if (!verifyPassword(historyPassword)) {
-      setHistoryPwError("Wrong password.");
+    if (!confirmAdminEmail(historyPassword)) {
+      setHistoryPwError("That is not the Google email you are signed in with.");
       return;
     }
     writeOldScheduleUnlocked();
@@ -634,7 +634,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                 This day is older than 3 days.
                 {historyUnlocked
                   ? " Editing unlocked for this session."
-                  : " Password required to change ticks, beds, or day details."}
+                  : " Retype your Google email to change ticks, beds, or day details."}
               </span>
             </p>
           ) : null}
@@ -1457,19 +1457,19 @@ export function QuickAssign(_props: QuickAssignProps) {
       >
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Password required</DialogTitle>
+            <DialogTitle>Confirm old-day edit</DialogTitle>
             <DialogDescription>
-              Schedules older than 3 days need your login password to edit.
+              Schedules older than 3 days are protected. Retype the Google email you signed in with.
               After unlock, you can edit old days for this browser tab.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={confirmHistoryPassword} className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="history-edit-pass">Password</Label>
+              <Label htmlFor="history-edit-pass">Your Google email</Label>
               <Input
                 id="history-edit-pass"
-                type="password"
-                autoComplete="current-password"
+                type="email"
+                autoComplete="email"
                 autoFocus
                 value={historyPassword}
                 onChange={(e) => setHistoryPassword(e.target.value)}
