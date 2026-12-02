@@ -1,4 +1,4 @@
-# Deploy the employee stack to the Oracle Always Free Ampere VM on every push to deploy-oci.
+# Deploy the employee stack to the Oracle Always Free Ampere VM on every push to the Oracle branch.
 #
 #   secrets  - fails in seconds if a required secret is missing or still "pending"
 #   verify   - Maven tests, frontend build, and static checks (no secrets, no images)

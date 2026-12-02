@@ -1,13 +1,13 @@
 # ArkaTasks on Oracle Cloud (Always Free)
 
-This folder is the `deploy-oci` branch's infrastructure. Terraform creates one Ampere A1 VM in a public subnet. Jenkins on that VM builds, pushes, and runs the application.
+This folder is the `Oracle` branch's infrastructure (overview: the root `README.md`). Terraform creates one Ampere A1 VM in a public subnet. Jenkins on that VM builds, pushes, and runs the application.
 
 No tenancy OCID, user OCID, API key, token, or password belongs in git.
 
 ## Deploy flow
 
 ```
-push to deploy-oci
+push to Oracle
   -> GitHub Actions  .github/workflows/deploy-oci.yml
        secrets  fail fast if a secret is missing or still "pending"; GH_TOKEN reads the commit via the GitHub API
        verify   Maven tests (4 services), frontend lint + build, compose/shellcheck, terraform validate
