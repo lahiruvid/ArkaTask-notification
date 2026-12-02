@@ -5,19 +5,18 @@ Run after docker compose up:
   python3 e2e/test_stack.py
 
 Env:
-  E2E_BASE_URL   default http://127.0.0.1:8880
+  E2E_BASE_URL   default http://127.0.0.1:80
   E2E_ZIPKIN_URL default http://127.0.0.1:9411
 """
 
 import json
 import os
-import re
 import time
 import unittest
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:8880").rstrip("/")
+BASE = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:80").rstrip("/")
 ZIPKIN = os.environ.get("E2E_ZIPKIN_URL", "http://127.0.0.1:9411").rstrip("/")
 
 
@@ -38,7 +37,7 @@ def wait_for_login():
         if health_status == 200 and b"UP" in health_body:
             return
         try:
-            status, _, _ = request("POST", BASE + "/api/login", {"phone": "0"}, timeout=5)
+            status, _, _ = request("POST", BASE + "/api/login", timeout=5)
         except Exception as exc:
             print("login ready attempt %s: /api/login %s" % (attempt, exc), flush=True)
             time.sleep(5)
@@ -65,36 +64,55 @@ def request(method, url, body=None, headers=None, timeout=20):
         return err.code, dict(err.headers), err.read()
 
 
+def refused_by_app(status, raw):
+    """True when a Spring service refused the call for want of a valid JWT (JSON error).
+    401 = no or bad token; 503 = the Supabase signing keys are not loaded yet."""
+    try:
+        return status in (401, 503) and "error" in json.loads(raw)
+    except ValueError:
+        return False
+
+
 class StackTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         wait_for_login()
 
-    def test_01_nginx_page_loads(self):
-        status, headers, raw = request("GET", BASE + "/")
+    def test_01_login_health_through_nginx(self):
+        status, _, raw = request("GET", BASE + "/actuator/health")
         self.assertEqual(status, 200, raw[:300])
-        ctype = headers.get("Content-Type", headers.get("content-type", ""))
-        self.assertIn("text/html", ctype)
-        self.assertIn(b"<html", raw.lower())
+        self.assertIn(b"UP", raw)
 
-    def test_02_frontend_asset_loads(self):
-        status, _, raw = request("GET", BASE + "/")
-        self.assertEqual(status, 200)
-        html = raw.decode("utf-8", "replace")
-        match = re.search(r'(?:src|href)="([^"]+\.(?:js|css))"', html)
-        self.assertIsNotNone(match, "home page did not link a js or css asset")
-        path = match.group(1)
-        if path.startswith("http"):
-            url = path
-        elif path.startswith("/"):
-            url = BASE + path
-        else:
-            url = BASE + "/" + path
-        asset_status, asset_headers, asset = request("GET", url)
-        self.assertEqual(asset_status, 200, path)
-        self.assertGreater(len(asset), 0)
-        ctype = asset_headers.get("Content-Type", "")
-        self.assertTrue("javascript" in ctype or "css" in ctype or "text/" in ctype)
+    def test_02_every_api_needs_a_jwt(self):
+        # No token: each service's JWT filter answers before any handler runs.
+        for method, path, body in (
+            ("POST", "/api/login", None),
+            ("POST", "/api/cleans", {"apartmentId": "a", "date": "2026-01-01"}),
+            ("GET", "/api/notifications/latest", None),
+        ):
+            status, _, raw = request(method, BASE + path, body)
+            self.assertTrue(refused_by_app(status, raw), "%s %s -> %s %s" % (method, path, status, raw[:300]))
+
+    def test_03_a_forged_jwt_is_refused(self):
+        forged = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiYXV0aGVudGljYXRlZCIsInN1YiI6IngifQ."
+        status, _, raw = request("POST", BASE + "/api/cleans", {"apartmentId": "a", "date": "2026-01-01"},
+                                 headers={"Authorization": "Bearer " + forged})
+        self.assertTrue(refused_by_app(status, raw), "%s %s" % (status, raw[:300]))
+
+    def test_04_cors_preflight(self):
+        status, headers, _ = request("OPTIONS", BASE + "/api/cleans", headers={
+            "Origin": "https://example.pages.dev",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        })
+        self.assertEqual(status, 204)
+        self.assertTrue(headers.get("Access-Control-Allow-Origin"))
+        self.assertIn("Authorization", headers.get("Access-Control-Allow-Headers", ""))
+
+    def test_05_internal_endpoints_are_not_public(self):
+        for path in ("/api/employees/e1", "/actuator/metrics", "/actuator/env", "/api/employee-logins", "/"):
+            status, _, _ = request("GET", BASE + path)
+            self.assertEqual(status, 404, path)
 
     def test_08_zipkin_health(self):
         status, _, raw = request("GET", ZIPKIN + "/health")

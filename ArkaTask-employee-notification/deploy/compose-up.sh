@@ -1,30 +1,22 @@
 #!/bin/bash
+# Deploy stage: pull the Docker Hub images, then start or update the stack and wait until healthy.
+# PULL=0 skips the pull (deploy-direct.sh without Docker Hub credentials uses local images).
 set -euo pipefail
-cd "$(dirname "$0")/.."
-: "${ECR_REGISTRY:?Set ECR_REGISTRY}"
-mkdir -p "$(dirname "$PWD")/out"
-touch .env
-grep -q '^ECR_REGISTRY=' .env || echo "ECR_REGISTRY=$ECR_REGISTRY" >> .env
-# Supabase project URL (public). Java derives the JWKS URL and token issuer from it.
-if [ -n "${SUPABASE_URL:-}" ]; then
-  if grep -q '^SUPABASE_URL=' .env; then
-    sed -i "s|^SUPABASE_URL=.*|SUPABASE_URL=${SUPABASE_URL}|" .env
-  else
-    echo "SUPABASE_URL=$SUPABASE_URL" >> .env
-  fi
-fi
-if ! grep -Eq '^SUPABASE_URL=https://.+' .env; then
-  echo "ERROR: SUPABASE_URL is not set. Export SUPABASE_URL=https://<project-ref>.supabase.co or add it to .env." >&2
-  echo "login-service and clean-event-service refuse to start without it." >&2
+# shellcheck source=deploy/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+cert_dir="$(tls_cert_dir)"
+if [ ! -r "$cert_dir/tls.crt" ]; then
+  echo "ERROR: no TLS certificate in ${cert_dir}. Run: sudo bash deploy/ensure-tls-cert.sh ${cert_dir}" >&2
   exit 1
 fi
 
-if docker info >/dev/null 2>&1; then
-  DC=(docker compose)
-else
-  DC=(sudo docker compose)
-fi
+# A new hash recreates the nginx container, so template changes take effect.
+NGINX_CONF_HASH="$(cat "$APP_DIR"/nginx/*.template | sha256sum | cut -c1-16)"
+export NGINX_CONF_HASH
 
-"${DC[@]}" -f docker-compose.yml -f docker-compose.ecr.yml pull
-"${DC[@]}" -f docker-compose.yml -f docker-compose.ecr.yml up -d --no-build --remove-orphans
-"${DC[@]}" -f docker-compose.yml -f docker-compose.ecr.yml ps
+if [ "${PULL:-1}" = "1" ]; then
+  compose pull --quiet
+fi
+compose up -d --no-build --remove-orphans --wait --wait-timeout 600
+compose ps
