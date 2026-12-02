@@ -7,6 +7,7 @@ export type CloudConfig = {
 
 const SETTINGS_KEY = "dclean_cloud_config";
 const DISABLED_KEY = "dclean_cloud_disabled";
+const AUTH_STORAGE_KEY = "arkatasks-auth";
 
 let cachedClient: SupabaseClient | null = null;
 let cachedConfigKey = "";
@@ -115,7 +116,7 @@ function loadEnvConfig(): CloudConfig | null {
   return isValidConfig(c) ? c : null;
 }
 
-/** Settings → config.json → env (unless user disconnected this device) */
+/** Settings on this device → /dclean-config.json → build env (unless disconnected) */
 export async function resolveCloudConfig(): Promise<CloudConfig | null> {
   if (!configPromise) {
     configPromise = (async () => {
@@ -136,19 +137,30 @@ export async function getSupabaseClient(): Promise<SupabaseClient | null> {
   const url = normalizeSupabaseUrl(config.supabaseUrl);
   const key = `${url}|${config.supabaseAnonKey}`;
   if (cachedClient && cachedConfigKey === key) return cachedClient;
-  cachedClient = createClient(url, config.supabaseAnonKey);
+  // One client for owners and employees. After Google sign-in every request
+  // carries the user's JWT, so the admin-only RLS policies apply.
+  cachedClient = createClient(url, config.supabaseAnonKey, {
+    auth: {
+      storageKey: AUTH_STORAGE_KEY,
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+      flowType: "pkce",
+    },
+  });
   cachedConfigKey = key;
   return cachedClient;
 }
 
-export function createSupabaseClient() {
-  const env = loadEnvConfig();
-  if (!env) return null;
-  return createClient(env.supabaseUrl, env.supabaseAnonKey);
+/** Current Supabase access token (JWT), refreshed by supabase-js near expiry. */
+export async function getAccessToken(): Promise<string | null> {
+  const supabase = await getSupabaseClient();
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
 }
 
 export async function isCloudConfigured(): Promise<boolean> {
   return (await resolveCloudConfig()) !== null;
 }
 
-export const isSupabaseConfigured = () => loadEnvConfig() !== null || loadSavedCloudConfig() !== null;

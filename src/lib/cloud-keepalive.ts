@@ -128,7 +128,9 @@ export async function pingCloudKeepAlive(opts?: {
       .eq("id", "main")
       .maybeSingle();
 
-    if (error) {
+    // Before sign-in the anon role is refused by RLS (42501). The database still
+    // answered, which is all a keep-alive ping needs.
+    if (error && error.code !== "42501") {
       const next: KeepAliveStatus = {
         ...prev,
         lastAttemptAt: attemptedAt,

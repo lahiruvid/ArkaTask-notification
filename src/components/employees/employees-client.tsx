@@ -30,6 +30,8 @@ import {
   updateEmployee,
   SYNC_EVENT,
 } from "@/lib/store";
+import { removeEmployeeAccess, saveEmployeeAccess } from "@/lib/access-list";
+import { normalizeEmail } from "@/lib/store";
 import type { Employee } from "@/types/database";
 
 const AUTO_COLORS = [
@@ -38,7 +40,7 @@ const AUTO_COLORS = [
   "#0e7490", "#b45309", "#be123c", "#15803d", "#6d28d9",
 ];
 
-const emptyForm = { name: "", phone: "" };
+const emptyForm = { name: "", phone: "", email: "" };
 
 export function EmployeesClient() {
   const [items, setItems] = useState<Employee[]>([]);
@@ -49,6 +51,8 @@ export function EmployeesClient() {
   const [removeId, setRemoveId] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [archived, setArchived] = useState<Employee[]>([]);
+  const [accessNote, setAccessNote] = useState<{ ok: boolean; message: string } | null>(null);
+  const emailInvalid = form.email.trim() !== "" && normalizeEmail(form.email) === null;
 
   const sync = useCallback(() => {
     setItems(getActiveEmployees());
@@ -66,31 +70,38 @@ export function EmployeesClient() {
   const openEdit = (employee: Employee) => {
     setAddOpen(false);
     setEditId(employee.id);
-    setForm({ name: employee.name, phone: employee.phone ?? "" });
+    setForm({ name: employee.name, phone: employee.phone ?? "", email: employee.email ?? "" });
     setEditOpen(true);
   };
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim()) return;
-    addEmployee({
+    if (!form.name.trim() || emailInvalid) return;
+    const employee: Employee = {
       id: createId("e"),
       name: form.name.trim(),
       phone: form.phone.trim() || null,
+      email: normalizeEmail(form.email),
       color_code: AUTO_COLORS[items.length % AUTO_COLORS.length],
-    });
+    };
+    addEmployee(employee);
     setAddOpen(false);
     setForm(emptyForm);
     sync();
+    void saveEmployeeAccess(employee).then(setAccessNote);
   };
 
   const handleEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editId || !form.name.trim()) return;
-    updateEmployee(editId, {
+    if (!editId || !form.name.trim() || emailInvalid) return;
+    const previousEmail = items.find((x) => x.id === editId)?.email ?? null;
+    const patch = {
       name: form.name.trim(),
       phone: form.phone.trim() || null,
-    });
+      email: normalizeEmail(form.email),
+    };
+    updateEmployee(editId, patch);
+    void saveEmployeeAccess({ id: editId, ...patch }, previousEmail).then(setAccessNote);
     setEditOpen(false);
     setEditId("");
     setForm(emptyForm);
@@ -100,6 +111,7 @@ export function EmployeesClient() {
   const handleRemove = () => {
     if (!removeId) return;
     archiveEmployee(removeId);
+    void removeEmployeeAccess(removeId).then(setAccessNote);
     setRemoveId("");
     setRemoveOpen(false);
     sync();
@@ -140,6 +152,15 @@ export function EmployeesClient() {
         </div>
       </div>
 
+      {accessNote ? (
+        <p
+          className={accessNote.ok ? "text-sm text-teal-700" : "text-sm text-red-600"}
+          role="status"
+        >
+          {accessNote.message}
+        </p>
+      ) : null}
+
       <div className="grid gap-4 md:grid-cols-3">
         {items.map((e) => (
           <div key={e.id} className="rounded-lg border bg-white p-5 shadow-sm">
@@ -153,6 +174,9 @@ export function EmployeesClient() {
               <div className="min-w-0 flex-1">
                 <h3 className="font-semibold text-slate-800 truncate">{e.name}</h3>
                 <p className="text-sm text-slate-500">{e.phone ?? "No phone"}</p>
+                <p className="text-xs text-slate-400 truncate">
+                  {e.email ? `Google: ${e.email}` : "No Gmail: cannot sign in"}
+                </p>
               </div>
               <div className="flex flex-col items-end gap-2">
                 <Badge variant="success">Active</Badge>
@@ -199,6 +223,7 @@ export function EmployeesClient() {
                   onClick={() => {
                     unarchiveEmployee(e.id);
                     sync();
+                    void saveEmployeeAccess(e).then(setAccessNote);
                   }}
                 >
                   Restore
@@ -213,7 +238,10 @@ export function EmployeesClient() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Add Employee</DialogTitle>
-            <DialogDescription>Name and phone only.</DialogDescription>
+            <DialogDescription>
+              The Gmail address is how they sign in (Google). The phone is for display and
+              WhatsApp only.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleAdd} className="space-y-4">
             <div className="space-y-2">
@@ -224,18 +252,34 @@ export function EmployeesClient() {
                 required
               />
             </div>
-            <div className="space-y-2">
-              <Label>Phone</Label>
-              <Input
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label>Phone</Label>
+                <Input
+                  type="tel"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Gmail (sign-in)</Label>
+                <Input
+                  type="email"
+                  placeholder="name@gmail.com"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  aria-invalid={emailInvalid}
+                />
+              </div>
             </div>
+            {emailInvalid ? (
+              <p className="text-sm text-red-600">Enter a full email address, for example name@gmail.com.</p>
+            ) : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit">Add Employee</Button>
+              <Button type="submit" disabled={emailInvalid}>Add Employee</Button>
             </div>
           </form>
         </DialogContent>
@@ -255,7 +299,8 @@ export function EmployeesClient() {
           <DialogHeader>
             <DialogTitle>Edit Employee</DialogTitle>
             <DialogDescription>
-              Update name or phone. Changes apply to schedules and WhatsApp.
+              Update name, phone or Gmail. The Gmail address is the Google sign-in; the phone
+              is for display and WhatsApp.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleEdit} className="space-y-4">
@@ -267,13 +312,29 @@ export function EmployeesClient() {
                 required
               />
             </div>
-            <div className="space-y-2">
-              <Label>Phone</Label>
-              <Input
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label>Phone</Label>
+                <Input
+                  type="tel"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Gmail (sign-in)</Label>
+                <Input
+                  type="email"
+                  placeholder="name@gmail.com"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  aria-invalid={emailInvalid}
+                />
+              </div>
             </div>
+            {emailInvalid ? (
+              <p className="text-sm text-red-600">Enter a full email address, for example name@gmail.com.</p>
+            ) : null}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -282,7 +343,7 @@ export function EmployeesClient() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={!form.name.trim()}>
+              <Button type="submit" disabled={!form.name.trim() || emailInvalid}>
                 Save Changes
               </Button>
             </div>
