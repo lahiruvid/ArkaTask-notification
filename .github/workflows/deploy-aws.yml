@@ -1,0 +1,328 @@
+# Deploy the employee stack to the AWS EC2 t4g.large (Graviton, arm64) VM on every push to AWS.
+# Same 8 containers as the Oracle branch; only the platform differs.
+#
+#   secrets  - fails in seconds if a required secret is missing or still "pending"
+#   verify   - Maven tests, frontend build, and static checks (no secrets, no images)
+#   deploy   - GitHub OIDC -> IAM role (no static AWS keys), Terraform keeps the VM in place,
+#              then SSH (SSH_PRIVATE_KEY) checks out the pushed
+#              commit on the VM (GH_TOKEN) and hands over to Jenkins, which builds the linux/arm64
+#              images, pushes them to Docker Hub (DOCKERHUB_USERNAME / DOCKERHUB_TOKEN), and runs
+#              docker compose. Images are never built here.
+
+name: deploy-aws
+
+on:
+  push:
+    branches:
+      - AWS
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  secrets:
+    name: Check secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail fast on missing or pending secrets
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          SSH_CIDR: ${{ secrets.SSH_CIDR }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+          JENKINS_ADMIN_PASSWORD: ${{ secrets.JENKINS_ADMIN_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          OUTBOX_RELAY_TOKEN: ${{ secrets.OUTBOX_RELAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          required=(
+            SSH_PRIVATE_KEY GH_TOKEN DOCKERHUB_USERNAME DOCKERHUB_TOKEN
+            AWS_ROLE_ARN AWS_REGION SSH_PUBLIC_KEY SSH_CIDR
+            TF_STATE_BUCKET JENKINS_ADMIN_PASSWORD
+            SUPABASE_URL SUPABASE_ANON_KEY OUTBOX_RELAY_TOKEN
+          )
+          missing=()
+          pending=()
+          for name in "${required[@]}"; do
+            value="$(printf '%s' "${!name:-}" | tr -d '[:space:]')"
+            if [ -z "$value" ]; then
+              missing+=("$name")
+            elif [ "$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')" = "pending" ]; then
+              pending+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ] || [ "${#pending[@]}" -gt 0 ]; then
+            [ "${#missing[@]}" -gt 0 ] && echo "::error::Missing GitHub secrets: ${missing[*]}"
+            [ "${#pending[@]}" -gt 0 ] && echo "::error::Secrets still set to the placeholder 'pending': ${pending[*]}"
+            echo "Set real values under Settings > Secrets and variables > Actions."
+            echo "Names and formats: ArkaTask-employee-notification/terraform-aws/README.md."
+            echo "Stopping before Terraform and SSH."
+            exit 1
+          fi
+          fail() { echo "::error::$1"; exit 1; }
+          case "$SSH_PRIVATE_KEY" in *"PRIVATE KEY"*) ;; *) fail "SSH_PRIVATE_KEY must be an OpenSSH or PEM private key" ;; esac
+          case "$SSH_PUBLIC_KEY" in ssh-*|ecdsa-*) ;; *) fail "SSH_PUBLIC_KEY must be an OpenSSH public key" ;; esac
+          [[ "$AWS_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/.+$ ]] || fail "AWS_ROLE_ARN must be an IAM role ARN"
+          [[ "$AWS_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] || fail "AWS_REGION must look like eu-west-3"
+          [[ "$SSH_CIDR" =~ ^[0-9.]+/[0-9]{1,2}$ ]] || fail "SSH_CIDR must be an IPv4 CIDR such as 203.0.113.10/32"
+          case "$JENKINS_ADMIN_PASSWORD" in *$'\n'*|*$'\r'*) fail "JENKINS_ADMIN_PASSWORD must be a single line" ;; esac
+          [ "${#JENKINS_ADMIN_PASSWORD}" -ge 8 ] || fail "JENKINS_ADMIN_PASSWORD must be at least 8 characters"
+          [[ "$DOCKERHUB_USERNAME" =~ ^[a-z0-9]{4,30}$ ]] || fail "DOCKERHUB_USERNAME must be the lowercase Docker Hub user name"
+          [[ "$OUTBOX_RELAY_TOKEN" =~ ^[A-Za-z0-9_-]{32,}$ ]] || fail "OUTBOX_RELAY_TOKEN must be 32+ characters of A-Z a-z 0-9 _ -"
+          echo "All required secrets are set."
+
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check the Supabase values (public URL and anon key only, never service_role)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: python3 ArkaTask-employee-notification/deploy/check-supabase-keys.py
+
+      - name: Check that GH_TOKEN can read this commit (GitHub API)
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}" --jq .sha)"; then
+            echo "::error::GH_TOKEN cannot read ${GITHUB_REPOSITORY}. Use a token with repo (contents: read) access."
+            exit 1
+          fi
+          test "$sha" = "$GITHUB_SHA"
+
+  verify:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: ArkaTask-employee-notification/**/pom.xml
+
+      - name: Maven verify (four services)
+        working-directory: ArkaTask-employee-notification
+        run: |
+          set -euo pipefail
+          for module in employee-service/eureka-server employee-service/login-service \
+                        employee-service/clean-event-service owner-notifier; do
+            echo "::group::mvn verify ${module}"
+            mvn -B -ntp -f "${module}/pom.xml" verify
+            echo "::endgroup::"
+          done
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Frontend lint and static export
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm run build
+
+      - name: Compose, shell, and Python checks
+        working-directory: ArkaTask-employee-notification
+        env:
+          DOCKERHUB_USERNAME: ci-check
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.yml -f docker-compose.registry.yml config --quiet
+          shellcheck -x -P SCRIPTDIR/.. deploy/*.sh terraform-aws/bootstrap.sh
+          python3 -m py_compile deploy/*.py e2e/test_stack.py
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "^1.13.0"
+          terraform_wrapper: false
+
+      - name: Terraform fmt and validate (no backend, no credentials)
+        working-directory: ArkaTask-employee-notification/terraform-aws
+        run: |
+          set -euo pipefail
+          terraform fmt -check -diff
+          terraform init -backend=false -input=false
+          terraform validate
+
+  deploy:
+    name: Terraform, SSH, Jenkins
+    needs: [secrets, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # GitHub mints the OIDC token for the IAM role; no AWS keys are stored
+    timeout-minutes: 150
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Write the deploy SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          raw = os.environ["SSH_PRIVATE_KEY"]
+          # A one-line GitHub secret stores the line breaks as the two characters \ and n.
+          if "\\n" in raw and raw.count("\n") <= 1:
+              raw = raw.replace("\\n", "\n")
+          path = Path.home() / ".ssh" / "vm_deploy"
+          path.parent.mkdir(mode=0o700, exist_ok=True)
+          path.write_text(raw.strip() + "\n")
+          path.chmod(0o600)
+          PY
+          # Terraform installs SSH_PUBLIC_KEY on the VM; it must be the public half of SSH_PRIVATE_KEY.
+          derived="$(ssh-keygen -y -f "$HOME/.ssh/vm_deploy" | awk '{ print $1 " " $2 }')"
+          expected="$(printf '%s' "$SSH_PUBLIC_KEY" | awk '{ print $1 " " $2 }')"
+          if [ "$derived" != "$expected" ]; then
+            echo "::error::SSH_PUBLIC_KEY is not the public key of SSH_PRIVATE_KEY. They must be one key pair."
+            exit 1
+          fi
+
+      - name: AWS credentials through GitHub OIDC (no static keys)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+          role-session-name: arkatasks-deploy
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "^1.13.0"
+          terraform_wrapper: false
+
+      - name: Terraform init, plan, and apply
+        id: terraform
+        working-directory: ArkaTask-employee-notification/terraform-aws
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+          SSH_CIDR: ${{ secrets.SSH_CIDR }}
+          TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
+        run: |
+          set -euo pipefail
+          export TF_VAR_region="$AWS_REGION"
+          export TF_VAR_ssh_public_key="$SSH_PUBLIC_KEY"
+          export TF_VAR_ssh_cidr="$SSH_CIDR"
+          terraform init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="key=arkatasks/terraform.tfstate" \
+            -backend-config="region=${AWS_REGION}"
+          terraform plan -input=false -out=tfplan
+          terraform apply -input=false tfplan
+          rm -f tfplan
+          ip="$(terraform output -raw public_ip)"
+          test -n "$ip"
+          echo "public_ip=${ip}" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the VM bootstrap
+        env:
+          PUBLIC_IP: ${{ steps.terraform.outputs.public_ip }}
+        run: |
+          set -euo pipefail
+          ssh_base=(ssh -i "$HOME/.ssh/vm_deploy" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new
+                    -o ConnectTimeout=10 -o ServerAliveInterval=30 "ubuntu@${PUBLIC_IP}")
+          for attempt in $(seq 1 150); do
+            if "${ssh_base[@]}" "test -f /var/lib/arkatasks-bootstrap.done"; then
+              echo "bootstrap finished"
+              exit 0
+            fi
+            echo "waiting for the bootstrap marker (${attempt}/150)"
+            sleep 10
+          done
+          "${ssh_base[@]}" "tail -n 120 /var/log/arkatasks-bootstrap.log" || true
+          echo "::error::The VM did not finish bootstrap within 25 minutes. See /var/log/arkatasks-bootstrap.log."
+          exit 1
+
+      - name: Pull the pushed commit on the VM and run Jenkins
+        env:
+          PUBLIC_IP: ${{ steps.terraform.outputs.public_ip }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          JENKINS_ADMIN_PASSWORD: ${{ secrets.JENKINS_ADMIN_PASSWORD }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          OUTBOX_RELAY_TOKEN: ${{ secrets.OUTBOX_RELAY_TOKEN }}
+          CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+        run: |
+          set -euo pipefail
+          q() { printf '%q' "$1"; }
+          # Values travel on the SSH session's stdin, never on a command line. printf %q quotes them.
+          # The heredoc is expanded here on purpose (escaped \$ parts run on the VM).
+          # shellcheck disable=SC2087
+          ssh -i "$HOME/.ssh/vm_deploy" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+              -o ServerAliveInterval=30 "ubuntu@${PUBLIC_IP}" bash -s <<REMOTE
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          # GH_TOKEN authenticates the fetch through git's environment config. It is not saved in .git/config.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic \$(printf 'x-access-token:%s' $(q "$GH_TOKEN") | base64 -w0)"
+          cd /opt/arkatasks
+          if [ ! -d .git ]; then
+            git init --quiet
+          fi
+          git remote remove origin 2>/dev/null || true
+          git remote add origin https://github.com/${GITHUB_REPOSITORY}.git
+          git fetch --quiet --depth 1 origin ${GITHUB_SHA}
+          git checkout --quiet --force --detach FETCH_HEAD
+          # Drop files deleted in git. Ignored files (.env) stay.
+          git clean -fdq
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          echo "VM is at \$(git rev-parse --short=12 HEAD)"
+          export JENKINS_ADMIN_PASSWORD=$(q "$JENKINS_ADMIN_PASSWORD")
+          export DOCKERHUB_USERNAME=$(q "$DOCKERHUB_USERNAME")
+          export DOCKERHUB_TOKEN=$(q "$DOCKERHUB_TOKEN")
+          export SUPABASE_URL=$(q "${SUPABASE_URL:-}")
+          export SUPABASE_ANON_KEY=$(q "${SUPABASE_ANON_KEY:-}")
+          export OUTBOX_RELAY_TOKEN=$(q "$OUTBOX_RELAY_TOKEN")
+          export CORS_ALLOW_ORIGIN=$(q "${CORS_ALLOW_ORIGIN:-}")
+          bash /opt/arkatasks/ArkaTask-employee-notification/deploy/vm-jenkins-deploy.sh < /dev/null
+          REMOTE
+
+      - name: Public health check
+        env:
+          PUBLIC_IP: ${{ steps.terraform.outputs.public_ip }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 12 --retry-delay 5 --retry-all-errors \
+            "http://${PUBLIC_IP}/actuator/health"
+          echo
+          ssh -i "$HOME/.ssh/vm_deploy" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new "ubuntu@${PUBLIC_IP}" \
+            "cd /opt/arkatasks/ArkaTask-employee-notification && docker compose -f docker-compose.yml -f docker-compose.registry.yml ps"
