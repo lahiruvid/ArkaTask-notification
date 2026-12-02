@@ -356,6 +356,7 @@ export function normalizeEmployee(e: Partial<Employee> & { id?: string; name?: s
     id: e.id ?? uid("e"),
     name: (e.name ?? "Unnamed").trim(),
     phone: e.phone ?? null,
+    email: normalizeEmail(e.email),
     color_code: e.color_code || "#0d9488",
     archived: !!e.archived,
     created_at: e.created_at,
@@ -652,6 +653,7 @@ export function leanAppData(data: AppData): AppData {
       id: e.id,
       name: e.name,
       phone: e.phone,
+      email: e.email ?? null,
       color_code: e.color_code,
       archived: !!e.archived,
       created_at: e.created_at,
@@ -894,26 +896,10 @@ function toDigits(phone: string | null | undefined): string {
   return (phone ?? "").replace(/\D/g, "");
 }
 
-/**
- * Active employee whose phone matches the typed number.
- * Digits only. A stored +39 prefix still matches the local number.
- */
-export function findActiveEmployeeByPhone(input: string): Employee | null {
-  const typed = toDigits(input);
-  if (!typed) return null;
-  const employees = getActiveEmployees().filter(
-    (e) => toDigits(e.phone).length > 0
-  );
-  const exact = employees.find((e) => toDigits(e.phone) === typed);
-  if (exact) return exact;
-  if (typed.length < 8) return null;
-  return (
-    employees.find((e) => {
-      const stored = toDigits(e.phone);
-      if (stored.length < 8) return false;
-      return stored.endsWith(typed) || typed.endsWith(stored);
-    }) ?? null
-  );
+/** Lower-case Gmail / Google address, or null when empty or not an email. */
+export function normalizeEmail(value: string | null | undefined): string | null {
+  const email = (value ?? "").trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }
 
 function scheduleWrite(data: AppData) {
@@ -2030,7 +2016,7 @@ export function addEmployee(employee: Employee) {
 
 export function updateEmployee(
   id: string,
-  patch: Partial<Pick<Employee, "name" | "phone" | "color_code">>
+  patch: Partial<Pick<Employee, "name" | "phone" | "email" | "color_code">>
 ) {
   const data = readStore();
   const nextName =
@@ -2045,6 +2031,7 @@ export function updateEmployee(
             patch.phone !== undefined
               ? patch.phone?.trim() || null
               : e.phone,
+          email: patch.email !== undefined ? normalizeEmail(patch.email) : e.email,
           updated_at: nowIso(),
         })
       : e

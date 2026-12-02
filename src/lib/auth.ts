@@ -1,334 +1,212 @@
 /**
- * Simple client-side gate for a single-user static app.
- * Session persists across reloads; Settings still asks for the password each visit.
- * Credentials also sync to Supabase `app_login` so the developer can look them up.
+ * Google sign-in through Supabase Auth, for owners (admins) and employees alike.
+ *
+ * Order on every app start and after the Google redirect:
+ *   1. Google verifies the user (Supabase Auth, Google provider). No passwords anywhere.
+ *   2. public.my_access() checks the Supabase allowlist for that Google email.
+ *      No row -> signed out again and refused.
+ *   3. admin    -> the owner app (talks to Supabase directly, admin-only RLS).
+ *      employee -> the Spring Boot backend checks the same JWT and returns the tiles.
  */
 
-import { getSupabaseClient } from "@/lib/supabase";
-
-const SESSION_KEY = "dclean_auth_session_v1";
-const CRED_KEY = "dclean_auth_cred_v1";
-
-export const DEFAULT_USERNAME = "admin";
-export const DEFAULT_PASSWORD = "admin";
-
-export type StoredCred = {
-  username: string;
-  password: string;
-};
-
-function readCred(): StoredCred {
-  if (typeof window === "undefined") {
-    return { username: DEFAULT_USERNAME, password: DEFAULT_PASSWORD };
-  }
-  try {
-    const raw = localStorage.getItem(CRED_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredCred>;
-      const username = (parsed.username || "").trim() || DEFAULT_USERNAME;
-      const password =
-        parsed.password !== undefined && parsed.password !== null
-          ? String(parsed.password)
-          : DEFAULT_PASSWORD;
-      return { username, password };
-    }
-  } catch {
-    /* ignore */
-  }
-  return { username: DEFAULT_USERNAME, password: DEFAULT_PASSWORD };
-}
-
-function writeCred(cred: StoredCred) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(
-      CRED_KEY,
-      JSON.stringify({
-        username: cred.username.trim() || DEFAULT_USERNAME,
-        password: cred.password.length > 0 ? cred.password : DEFAULT_PASSWORD,
-      } satisfies StoredCred)
-    );
-  } catch {
-    /* ignore */
-  }
-}
-
-export function getUsername(): string {
-  return readCred().username;
-}
-
-export function getCredentials(): StoredCred {
-  return readCred();
-}
+import { getAccessToken, getSupabaseClient } from "@/lib/supabase";
+import { requestEmployeeHome } from "@/components/employee/employee-api";
 
 export type EmployeeApartment = {
   apartmentId: string;
   name: string;
 };
 
+export type EmployeeHome = {
+  employeeId: string;
+  name: string;
+  phone: string | null;
+  /** Company WhatsApp that receives "I have cleaned this place" (Settings -> WhatsApp). */
+  notifyWhatsapp: string | null;
+  companyName: string | null;
+  todayDate: string;
+  tomorrowDate: string;
+  today: EmployeeApartment[];
+  tomorrow: EmployeeApartment[];
+};
+
 export type AuthSession =
-  | { role: "owner" }
-  | {
-      role: "employee";
-      employeeId: string;
-      name: string;
-      token: string;
-      todayDate: string;
-      tomorrowDate: string;
-      today: EmployeeApartment[];
-      tomorrow: EmployeeApartment[];
-    };
+  | { role: "admin"; email: string }
+  | ({ role: "employee"; email: string } & EmployeeHome);
 
-export function readSession(): AuthSession | null {
-  if (typeof window === "undefined") return null;
+export type SignInIntent = "owner" | "employee";
+
+export type ResolvedAuth =
+  | { status: "unconfigured" }
+  | { status: "signed-out" }
+  | { status: "denied"; message: string }
+  | { status: "error"; message: string }
+  | { status: "ok"; session: AuthSession };
+
+const INTENT_KEY = "arkatasks-signin-intent";
+// Last confirmed role per Supabase user, so the owner app still opens offline.
+// Holds no token: the Supabase session (with its JWT) stays in supabase-js storage.
+const LAST_ACCESS_KEY = "arkatasks-last-access-v1";
+
+let adminEmail: string | null = null;
+
+/** Starts the Google redirect. Returns an error message, or never returns on success. */
+export async function signInWithGoogle(intent: SignInIntent): Promise<string | null> {
+  const supabase = await getSupabaseClient();
+  if (!supabase) return "This app is not connected to Supabase yet.";
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (raw === "1") return { role: "owner" };
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<
-      Extract<AuthSession, { role: "employee" }>
-    >;
-    if (
-      parsed.role === "employee" &&
-      parsed.employeeId &&
-      parsed.name &&
-      parsed.token
-    ) {
-      return {
-        role: "employee",
-        employeeId: String(parsed.employeeId),
-        name: String(parsed.name),
-        token: String(parsed.token),
-        todayDate: String(parsed.todayDate ?? ""),
-        tomorrowDate: String(parsed.tomorrowDate ?? ""),
-        today: Array.isArray(parsed.today) ? parsed.today : [],
-        tomorrow: Array.isArray(parsed.tomorrow) ? parsed.tomorrow : [],
-      };
-    }
+    sessionStorage.setItem(INTENT_KEY, intent);
   } catch {
     /* ignore */
   }
-  return null;
-}
-
-export function isLoggedIn(): boolean {
-  return readSession() !== null;
-}
-
-export function login(username: string, password: string): boolean {
-  const cred = readCred();
-  const u = username.trim();
-  if (u !== cred.username || password !== cred.password) {
-    return false;
-  }
-  try {
-    localStorage.setItem(SESSION_KEY, "1");
-  } catch {
-    /* ignore */
-  }
-  return true;
-}
-
-/** Phone login. Stores the employee JWT. Does not change the owner username or password. */
-export function loginEmployee(
-  session: Extract<AuthSession, { role: "employee" }>
-) {
-  try {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  } catch {
-    /* ignore */
-  }
-}
-
-export function logout() {
-  try {
-    localStorage.removeItem(SESSION_KEY);
-  } catch {
-    /* ignore */
-  }
-}
-
-/** Settings / sensitive actions — password only (username already logged in). */
-export function verifyPassword(password: string): boolean {
-  return password === readCred().password;
-}
-
-/** Write credentials locally (and optionally push to cloud). */
-export function setCredentials(username: string, password: string) {
-  writeCred({
-    username: username.trim() || DEFAULT_USERNAME,
-    password: password.length > 0 ? password : DEFAULT_PASSWORD,
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: `${window.location.origin}/`,
+      queryParams: { prompt: "select_account" },
+    },
   });
+  return error ? error.message : null;
 }
 
-/** Push current local credentials to Supabase `app_login` (plain text for recovery). */
-export async function pushCredentialsToCloud(): Promise<{
-  ok: boolean;
-  message: string;
-}> {
+export async function signOut(): Promise<void> {
+  adminEmail = null;
   try {
-    const supabase = await getSupabaseClient();
-    if (!supabase) {
-      return {
-        ok: false,
-        message:
-          "Cloud not connected — credentials saved on this device only. Connect cloud in Settings to back them up.",
-      };
-    }
-    const cred = readCred();
-    const now = new Date().toISOString();
-    const { error } = await supabase.from("app_login").upsert(
-      {
-        id: "main",
-        username: cred.username,
-        password: cred.password,
-        updated_at: now,
-      },
-      { onConflict: "id" }
-    );
-    if (error) {
-      return {
-        ok: false,
-        message:
-          error.message.includes("app_login") || error.code === "42P01"
-            ? "Cloud table app_login missing — run the latest schema.sql in Supabase SQL Editor."
-            : error.message,
-      };
-    }
-    return { ok: true, message: "Saved to cloud (Supabase → app_login)." };
-  } catch (e) {
-    return {
-      ok: false,
-      message: e instanceof Error ? e.message : "Could not save to cloud.",
-    };
+    localStorage.removeItem(LAST_ACCESS_KEY);
+  } catch {
+    /* ignore */
   }
+  const supabase = await getSupabaseClient();
+  if (!supabase) return;
+  try {
+    await supabase.auth.signOut({ scope: "local" });
+  } catch {
+    /* local sign-out only */
+  }
+}
+
+/** Email of the signed-in admin (owner), or null. */
+export function currentAdminEmail(): string | null {
+  return adminEmail;
 }
 
 /**
- * Pull credentials from Supabase into this device.
- * Used on the login screen so devices share the same username/password.
+ * Confirms a sensitive owner action by retyping the signed-in Google email.
+ * Replaces the old password prompt: nothing secret is stored or compared.
  */
-export async function pullCredentialsFromCloud(): Promise<{
-  ok: boolean;
-  applied: boolean;
-  message: string;
-}> {
+export function confirmAdminEmail(typed: string): boolean {
+  const email = currentAdminEmail();
+  return !!email && typed.trim().toLowerCase() === email;
+}
+
+function readIntent(): SignInIntent | null {
   try {
-    const supabase = await getSupabaseClient();
-    if (!supabase) {
-      return { ok: false, applied: false, message: "Cloud not configured." };
-    }
-    const { data, error } = await supabase
-      .from("app_login")
-      .select("username, password, updated_at")
-      .eq("id", "main")
-      .maybeSingle();
-    if (error) {
-      return {
-        ok: false,
-        applied: false,
-        message:
-          error.message.includes("app_login") || error.code === "42P01"
-            ? "Cloud table app_login missing — run schema.sql."
-            : error.message,
-      };
-    }
-    if (!data) {
-      // Never seed cloud with factory defaults (admin/admin) — that can wipe a real password.
-      const local = readCred();
-      const isFactoryDefault =
-        local.username === DEFAULT_USERNAME &&
-        local.password === DEFAULT_PASSWORD;
-      if (isFactoryDefault) {
-        return {
-          ok: true,
-          applied: false,
-          message:
-            "No cloud login yet. Change username/password once to create app_login, or keep using local.",
-        };
+    const value = sessionStorage.getItem(INTENT_KEY);
+    return value === "owner" || value === "employee" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearOAuthParams() {
+  try {
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const key of ["code", "error", "error_code", "error_description", "state"]) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
       }
-      const push = await pushCredentialsToCloud();
-      return {
-        ok: push.ok,
-        applied: false,
-        message: push.ok
-          ? "Created app_login from this device."
-          : push.message,
-      };
     }
-    const username = String(data.username ?? "").trim() || DEFAULT_USERNAME;
-    const password =
-      data.password !== undefined && data.password !== null
-        ? String(data.password)
-        : DEFAULT_PASSWORD;
-    const local = readCred();
-    if (local.username === username && local.password === password) {
-      return { ok: true, applied: false, message: "Credentials already match cloud." };
+    if (url.hash.includes("access_token") || url.hash.includes("error")) {
+      url.hash = "";
+      changed = true;
     }
-    writeCred({ username, password });
+    if (changed) window.history.replaceState(null, "", url.toString());
+  } catch {
+    /* ignore */
+  }
+}
+
+function rememberAccess(userId: string, role: "admin", email: string) {
+  try {
+    localStorage.setItem(LAST_ACCESS_KEY, JSON.stringify({ userId, role, email }));
+  } catch {
+    /* ignore */
+  }
+}
+
+function rememberedAdmin(userId: string): string | null {
+  try {
+    const raw = localStorage.getItem(LAST_ACCESS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { userId?: string; role?: string; email?: string };
+    return parsed.userId === userId && parsed.role === "admin" && parsed.email ? parsed.email : null;
+  } catch {
+    return null;
+  }
+}
+
+function isNetworkError(message: string): boolean {
+  return /fetch|network|load failed|timeout/i.test(message);
+}
+
+/** Works out who is signed in and what they may see. */
+export async function resolveAuth(): Promise<ResolvedAuth> {
+  const supabase = await getSupabaseClient();
+  if (!supabase) return { status: "unconfigured" };
+
+  const urlError = new URLSearchParams(window.location.search).get("error_description");
+  const { data, error: sessionError } = await supabase.auth.getSession();
+  clearOAuthParams();
+  const session = data.session;
+  if (!session) {
+    if (sessionError || urlError) {
+      return { status: "error", message: urlError || sessionError?.message || "Google sign-in failed." };
+    }
+    return { status: "signed-out" };
+  }
+
+  const intent = readIntent();
+  const { data: rows, error } = await supabase.rpc("my_access");
+  if (error) {
+    const offlineAdmin = isNetworkError(error.message) ? rememberedAdmin(session.user.id) : null;
+    if (offlineAdmin) {
+      adminEmail = offlineAdmin;
+      return { status: "ok", session: { role: "admin", email: offlineAdmin } };
+    }
+    return { status: "error", message: error.message || "Could not check your access." };
+  }
+  const access = (Array.isArray(rows) ? rows[0] : rows) as
+    | { email: string; role: string; employee_id: string | null }
+    | undefined;
+
+  if (!access) {
+    const email = session.user.email ?? "This Google account";
+    await signOut();
     return {
-      ok: true,
-      applied: true,
-      message: "Loaded username/password from cloud.",
+      status: "denied",
+      message: `${email} is not on the ArkaTasks access list. Ask the owner to add it${
+        intent === "employee" ? " in Employees (Gmail field)" : ""
+      }.`,
     };
+  }
+
+  if (access.role === "admin") {
+    adminEmail = access.email;
+    rememberAccess(session.user.id, "admin", access.email);
+    return { status: "ok", session: { role: "admin", email: access.email } };
+  }
+
+  try {
+    const home = await requestEmployeeHome(session.access_token);
+    return { status: "ok", session: { role: "employee", email: access.email, ...home } };
   } catch (e) {
     return {
-      ok: false,
-      applied: false,
-      message: e instanceof Error ? e.message : "Could not load from cloud.",
+      status: "error",
+      message: e instanceof Error ? e.message : "Could not load your cleaning list.",
     };
   }
 }
 
-export async function changeUsername(
-  currentPassword: string,
-  newUsername: string
-): Promise<{ ok: boolean; message: string }> {
-  const cred = readCred();
-  if (currentPassword !== cred.password) {
-    return { ok: false, message: "Current password is wrong." };
-  }
-  const next = newUsername.trim();
-  if (!next) {
-    return { ok: false, message: "New username cannot be empty." };
-  }
-  if (next === cred.username) {
-    return { ok: false, message: "That is already the username." };
-  }
-  writeCred({ username: next, password: cred.password });
-  const cloud = await pushCredentialsToCloud();
-  return {
-    ok: true,
-    message: cloud.ok
-      ? `Username changed to “${next}”. Also saved in Supabase → Table Editor → app_login.`
-      : `Username changed to “${next}” on this device. ${cloud.message}`,
-  };
-}
-
-export async function changePassword(
-  currentPassword: string,
-  newPassword: string,
-  confirmPassword: string
-): Promise<{ ok: boolean; message: string }> {
-  const cred = readCred();
-  if (currentPassword !== cred.password) {
-    return { ok: false, message: "Current password is wrong." };
-  }
-  if (!newPassword) {
-    return { ok: false, message: "New password cannot be empty." };
-  }
-  if (newPassword !== confirmPassword) {
-    return { ok: false, message: "New password and confirmation do not match." };
-  }
-  if (newPassword === cred.password) {
-    return { ok: false, message: "That is already the password." };
-  }
-  writeCred({ username: cred.username, password: newPassword });
-  const cloud = await pushCredentialsToCloud();
-  return {
-    ok: true,
-    message: cloud.ok
-      ? "Password changed. Also saved in Supabase → Table Editor → app_login."
-      : `Password changed on this device. ${cloud.message}`,
-  };
-}
+export { getAccessToken };
