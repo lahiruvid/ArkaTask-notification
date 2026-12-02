@@ -1,6 +1,9 @@
 server:
   port: 8082
   shutdown: graceful
+  error:
+    include-message: never
+    include-stacktrace: never
 spring:
   application:
     name: clean-event-service
@@ -28,23 +31,16 @@ spring:
       observation-enabled: true
 app:
   timezone: ${APP_TIMEZONE:Europe/Rome}
-  session-file: ${EMPLOYEE_SESSIONS_FILE:/var/lib/arkatasks/employee-sessions.json}
   outbox:
+    # Random 32+ characters (GitHub Secret). Supabase stores only its SHA-256.
+    relay-token: ${OUTBOX_RELAY_TOKEN:}
     batch-size: 20
     relay-interval-ms: 5000
     relay-initial-delay-ms: 15000
 supabase:
-  # Same meaning as in login-service. Both services share the keys file on one volume.
+  # From GitHub Secrets -> .env on the VM: the project URL and the PUBLIC anon key only.
   url: ${SUPABASE_URL:}
   anon-key: ${SUPABASE_ANON_KEY:}
-  allow-missing-config: ${SUPABASE_ALLOW_MISSING_CONFIG:true}
-  audience: ${SUPABASE_JWT_AUDIENCE:authenticated}
-  allowed-algs: ${SUPABASE_JWT_ALGS:RS256,ES256}
-  clock-skew-seconds: 30
-  jwks-min-refresh-seconds: 60
-  jwks-startup-attempts: 3
-  jwks-retry-seconds: 30
-  keys-file: ${SUPABASE_KEYS_FILE:/var/lib/arkatasks/supabase-keys.json}
 eureka:
   client:
     service-url:
@@ -55,7 +51,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health
   endpoint:
     health:
       show-details: never
