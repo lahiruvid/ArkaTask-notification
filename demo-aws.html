@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArkaTasks AWS · deployment walkthrough</title>
+<style>
+:root{--bg:#f7f6f3;--panel:#fff;--ink:#1d2433;--muted:#5b6475;--line:#d9dce3;--accent:#ea580c;--accent-soft:#fff1e8;
+--blue:#2563eb;--blue-soft:#e8efff;--green:#059669;--green-soft:#e3f6ee;--violet:#7c3aed;--violet-soft:#f1eafe;
+--amber:#b45309;--amber-soft:#fdf3e1;--red:#dc2626;--slate-soft:#eef0f4;--radius:14px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+a{color:var(--blue)}
+header.hero{background:linear-gradient(135deg,#1d2433 0%,#2b3550 60%,#3a2a24 100%);color:#fff;padding:40px 24px 32px}
+.wrap{max-width:1120px;margin:0 auto}
+.hero h1{margin:0 0 6px;font-size:30px;letter-spacing:-.02em}
+.hero p{margin:0;color:#c9cfdb;max-width:760px}
+.badges{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.badge{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:6px 14px;font-size:13px}
+.badge b{color:#ffb38a}
+nav.toc{position:sticky;top:0;z-index:5;background:rgba(247,246,243,.95);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+nav.toc .wrap{display:flex;gap:4px;overflow-x:auto;padding:8px 16px}
+nav.toc a{white-space:nowrap;text-decoration:none;color:var(--muted);font-size:13px;padding:6px 10px;border-radius:8px}
+nav.toc a:hover{background:#fff;color:var(--ink)}
+main{padding:8px 16px 60px}
+section{margin:28px 0}
+section>h2{font-size:21px;margin:0 0 4px;letter-spacing:-.01em}
+section>p.lead{margin:0 0 14px;color:var(--muted)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.kpi{display:flex;flex-direction:column;gap:2px}
+.kpi .n{font-size:28px;font-weight:800;letter-spacing:-.02em}
+.kpi .l{color:var(--muted);font-size:13px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:9px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer;color:var(--ink)}
+.btn:hover{border-color:#b9bfcc}
+.btn.primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+.btn[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:#9a3412}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.controls .sp{flex:1}
+.mono{font-family:var(--mono);font-size:12.5px}
+/* stepper */
+.stepper{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:16px}
+@media (max-width:760px){.stepper{grid-template-columns:1fr}}
+.steps{list-style:none;margin:0;padding:0;position:relative}
+.steps li{position:relative;padding:8px 10px 8px 44px;border-radius:10px;cursor:pointer;color:var(--muted)}
+.steps li::before{content:attr(data-n);position:absolute;left:8px;top:8px;width:26px;height:26px;border-radius:50%;
+ background:var(--slate-soft);color:var(--muted);display:grid;place-items:center;font-weight:700;font-size:12px;transition:all .3s}
+.steps li::after{content:"";position:absolute;left:20px;top:36px;bottom:-8px;width:2px;background:var(--line)}
+.steps li:last-child::after{display:none}
+.steps li.done{color:var(--ink)}
+.steps li.done::before{background:var(--green);color:#fff}
+.steps li.active{background:var(--accent-soft);color:var(--ink);font-weight:600}
+.steps li.active::before{background:var(--accent);color:#fff;box-shadow:0 0 0 5px rgba(234,88,12,.18)}
+.stepcard{border:1px solid var(--line);border-radius:12px;padding:18px;background:linear-gradient(#fff,#fdfcfa);min-height:230px;position:relative;overflow:hidden}
+.stepcard h3{margin:0 0 6px;font-size:18px}
+.stepcard .where{display:inline-block;font-size:12px;padding:3px 9px;border-radius:999px;background:var(--blue-soft);color:var(--blue);margin-bottom:10px}
+.stepcard ul{margin:8px 0 0;padding-left:18px}
+.stepcard .callout{margin-top:12px;border-left:4px solid var(--accent);background:var(--accent-soft);padding:8px 12px;border-radius:6px;font-size:13.5px}
+.progress{height:6px;background:var(--slate-soft);border-radius:999px;overflow:hidden;margin-top:12px}
+.progress i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#f59e0b);width:0;transition:width .5s}
+.fade{animation:fade .45s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* tabs */
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+svg text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.diagram{width:100%;height:auto;display:block}
+.cards .card{border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff;position:relative}
+.card h4{margin:0 0 2px;font-size:15px}
+.card .tag{position:absolute;top:12px;right:12px;font-size:11px;padding:2px 8px;border-radius:999px;background:var(--slate-soft);color:var(--muted)}
+.card .meta{font-size:12px;color:var(--muted);margin-bottom:6px}
+.card p{margin:0;font-size:13.5px}
+.count{display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:15px;background:var(--ink);color:#fff;border-radius:999px;padding:4px 14px 4px 6px}
+.count span{background:var(--accent);border-radius:999px;width:28px;height:28px;display:grid;place-items:center}
+.flowlog{margin:12px 0 0;padding:0;list-style:none;counter-reset:f}
+.flowlog li{counter-increment:f;padding:7px 10px 7px 40px;position:relative;border-radius:8px;color:var(--muted);font-size:14px}
+.flowlog li::before{content:counter(f);position:absolute;left:8px;top:7px;width:22px;height:22px;border-radius:6px;background:var(--slate-soft);display:grid;place-items:center;font-size:12px;font-weight:700}
+.flowlog li.on{background:var(--blue-soft);color:var(--ink)}
+.flowlog li.on::before{background:var(--blue);color:#fff}
+.flowlog li.past{color:var(--ink)}
+.note{font-size:13px;color:var(--muted)}
+.pill{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;background:var(--green-soft);color:var(--green);font-weight:600}
+.warn{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;background:var(--amber-soft);color:var(--amber);font-weight:600}
+table.t{width:100%;border-collapse:collapse;font-size:13.5px}
+table.t th,table.t td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+table.t th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+  <h1 id="title"></h1>
+  <p id="subtitle"></p>
+  <div class="badges" id="badges"></div>
+</div></header>
+<nav class="toc"><div class="wrap">
+  <a href="#phases">1 · Deployment phases</a><a href="#architecture">2 · Architecture levels</a>
+  <a href="#containers">3 · Containers</a><a href="#frontend">4 · Where the front end lives</a>
+  <a href="#flow">5 · Request flow</a><a href="#auth">6 · Google sign-in + JWT</a><a href="#secrets">7 · Secrets</a>
+</div></nav>
+<main class="wrap">
+
+<section>
+  <div class="grid g3" id="kpis"></div>
+</section>
+
+<section id="phases">
+  <h2>1 · Deployment phases, in order</h2>
+  <p class="lead">Press Play, or click a phase. Each phase says where it runs and what it produces.</p>
+  <div class="panel">
+    <div class="controls">
+      <button class="btn primary" id="phPlay">▶ Play</button>
+      <button class="btn" id="phPrev">◀ Back</button>
+      <button class="btn" id="phNext">Next ▶</button>
+      <span class="sp"></span><span class="note" id="phCount"></span>
+    </div>
+    <div class="stepper">
+      <ol class="steps" id="phList"></ol>
+      <div>
+        <div class="stepcard" id="phCard"></div>
+        <div class="progress"><i id="phBar"></i></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="architecture">
+  <h2>2 · Architecture at each level</h2>
+  <p class="lead">Zoom in from the whole system, to the VM and its containers, to the code inside the containers.</p>
+  <div class="panel">
+    <div class="tabs" id="archTabs"></div>
+    <div id="archView"></div>
+    <p class="note" id="archNote"></p>
+  </div>
+</section>
+
+<section id="containers">
+  <h2>3 · How many containers run, and what each one does</h2>
+  <p class="lead" id="containersLead"></p>
+  <div class="grid g3 cards" id="containerCards"></div>
+  <div class="panel" style="margin-top:14px" id="notContainers"></div>
+</section>
+
+<section id="frontend">
+  <h2>4 · Where the front end lives</h2>
+  <div class="grid g2">
+    <div class="panel" id="feSvg"></div>
+    <div class="panel">
+      <p><span class="pill">Cloudflare Pages</span> The Next.js 15 front end is compiled to static files (<span class="mono">next build</span> → <span class="mono">out/</span>). Cloudflare Pages hosts them on its CDN.</p>
+      <ul>
+        <li>It never runs in a container.</li>
+        <li><b>Nginx never serves front-end files.</b> It only reverse-proxies API calls.</li>
+        <li>The build gets three public values: <span class="mono">NEXT_PUBLIC_SUPABASE_URL</span>, <span class="mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</span>, <span class="mono">NEXT_PUBLIC_API_BASE_URL</span>.</li>
+        <li>The owner app talks to Supabase directly (admin JWT). Employees go through the Spring Boot API.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="flow">
+  <h2>5 · How a request flows</h2>
+  <p class="lead">The front end loads from Cloudflare Pages. Then an employee taps "I cleaned this place": browser → Nginx → Spring Boot → Supabase.</p>
+  <div class="panel">
+    <div class="controls">
+      <button class="btn primary" id="flPlay">▶ Play</button>
+      <button class="btn" id="flStep">Step ▶</button>
+      <button class="btn" id="flReset">↺ Reset</button>
+      <span class="sp"></span><span class="note" id="flCount"></span>
+    </div>
+    <div id="flSvg"></div>
+    <ol class="flowlog" id="flLog"></ol>
+  </div>
+</section>
+
+<section id="auth">
+  <h2>6 · How Google sign-in and the JWT check work</h2>
+  <p class="lead">Both owners and employees sign in with Google. The allowlist decides who gets in, and every API call carries a JWT that is checked before anything else runs.</p>
+  <div class="panel">
+    <div class="controls">
+      <button class="btn primary" id="auPlay">▶ Play</button>
+      <button class="btn" id="auStep">Step ▶</button>
+      <button class="btn" id="auReset">↺ Reset</button>
+      <span class="sp"></span><span class="note" id="auCount"></span>
+    </div>
+    <div id="auSvg"></div>
+    <ol class="flowlog" id="auLog"></ol>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="panel">
+      <h3 style="margin-top:0">What the backend checks on every API call</h3>
+      <table class="t">
+        <tr><th>Check</th><th>Rule</th></tr>
+        <tr><td>Header</td><td><span class="mono">Authorization: Bearer &lt;jwt&gt;</span>, else 401</td></tr>
+        <tr><td>Signature</td><td>RS256 or ES256 against the project JWKS; algorithm must match the key. HS256 and <span class="mono">alg=none</span> are refused.</td></tr>
+        <tr><td>Time</td><td><span class="mono">exp</span> required, <span class="mono">nbf</span> honoured, 30 s clock skew</td></tr>
+        <tr><td>Who issued it</td><td><span class="mono">iss = https://&lt;ref&gt;.supabase.co/auth/v1</span>, <span class="mono">aud = authenticated</span>, <span class="mono">role = authenticated</span></td></tr>
+        <tr><td>Allowed?</td><td>Supabase runs <span class="mono">my_access()</span> with the same JWT: only Google emails on the allowlist</td></tr>
+      </table>
+    </div>
+    <div class="panel">
+      <h3 style="margin-top:0">The allowlist</h3>
+      <p><b>Admins (seeded):</b> <span class="mono">okithaservices@gmail.com</span>, <span class="mono">lahiruvid@gmail.com</span>. Both get admin access to the whole system and cannot be demoted.</p>
+      <p><b>Employees:</b> the owner types a Gmail next to the phone in <i>Employees</i>. The Gmail is the login key, and the phone is for display and WhatsApp only. Archiving removes access.</p>
+      <p><b>No passwords are stored.</b> Phone-only login is gone. A domain restriction is optional, and the allowlist is always checked.</p>
+    </div>
+  </div>
+</section>
+
+<section id="secrets">
+  <h2>7 · Secrets: names only</h2>
+  <p class="lead">Values live in GitHub Secrets. GitHub Actions writes a <span class="mono">.env</span> on the VM over SSH (<span class="mono">chmod 600</span>), and Docker Compose loads it (<span class="mono">env_file: .env</span>). The Supabase service_role key never goes on the VM or in the front end.</p>
+  <div class="panel"><table class="t" id="secretTable"></table></div>
+</section>
+</main>
+<footer id="foot"></footer>
+
+<script>
+const CFG = {"title": "ArkaTasks AWS · deployment walkthrough", "subtitle": "Eight containers (Spring Boot services, Kafka, RabbitMQ, Eureka, Zipkin, Nginx) on one AWS EC2 VM. The front end is on Cloudflare Pages and the data is in Supabase.", "badges": ["Branch <b>AWS</b>", "<b>8</b> containers", "AWS EC2 t4g.large (Graviton, arm64) · 2 vCPU", "Spring Boot 3.4 · Java 17", "Google SSO + JWT", "Front end on <b>Cloudflare Pages</b>"], "kpis": [{"n": "~20", "l": "cleaning staff"}, {"n": "50+", "l": "departments (apartments)"}, {"n": "3 h → 30 min", "l": "daily schedule setup time"}], "footer": "ArkaTasks AWS · demo-aws.html · works offline, everything is inside this one file.", "vmName": "AWS EC2 VM", "phases": [{"title": "Prepare Supabase", "where": "Supabase + GitHub Actions (manual)", "text": "Run the <b>Supabase setup</b> workflow once: schema (allowlist with the two admin Gmails, admin-only RLS, outbox functions), relay token hash, Google provider on, anonymous/email/phone sign-in off.", "callout": "Google OAuth redirect URI: https://&lt;ref&gt;.supabase.co/auth/v1/callback"}, {"title": "One-time AWS setup", "where": "AWS console", "text": "An IAM role that trusts GitHub's OIDC provider for this repository and branch (no static AWS keys), an S3 bucket for Terraform state, and a budget alert."}, {"title": "Push to AWS: secrets check", "where": "GitHub Actions", "text": "The first job fails in seconds if any required secret is missing or still <span class='mono'>pending</span>, or if the Supabase key is a service_role key."}, {"title": "Build and test", "where": "GitHub Actions", "text": "Maven tests for the four Spring projects, front-end lint and static build, compose file, shellcheck and <span class='mono'>terraform validate</span>."}, {"title": "Terraform apply (OIDC)", "where": "AWS", "text": "GitHub assumes the IAM role through OIDC. Terraform creates a security group (22 from your CIDR, 80/443 public), one <b>t4g.large</b> Ubuntu 24.04 arm64 instance with a 40 GB gp3 disk, and an Elastic IP.", "items": ["user data: Docker, Buildx, Compose, Jenkins, JDK + Maven, 4 GB swap"]}, {"title": "SSH, fetch the commit, write .env", "where": "GitHub Actions → VM (SSH_PRIVATE_KEY)", "text": "The VM fetches the pushed commit with <span class='mono'>GH_TOKEN</span> (not saved on disk). <span class='mono'>.env</span> is written with <b>chmod 600</b>, and the Docker Hub token goes into a Jenkins secret file.", "callout": "Only the Supabase URL and the public anon key reach the VM, never the service_role key."}, {"title": "Jenkins: build arm64 images and push", "where": "Jenkins on the VM", "text": "Checkout → Maven build/test → <span class='mono'>docker buildx --platform linux/arm64</span> → Docker Hub login → push <span class='mono'>&lt;user&gt;/arkatasks-employee-notification:&lt;service&gt;</span>."}, {"title": "Start the 8 containers", "where": "Jenkins → Docker Compose", "text": "<span class='mono'>docker compose pull && up --wait</span>: every container must pass its health check. Then the HTTP smoke test (every API needs a JWT, forged JWTs refused) and a public health check."}, {"title": "Front end on Cloudflare Pages", "where": "Cloudflare Pages", "text": "Pages builds the branch (<span class='mono'>npm run build</span> → <span class='mono'>out/</span>). It never runs in a container and Nginx never serves it."}], "levels": [{"name": "Level 1 · Whole system", "note": "<b>Cloudflare Pages</b> hosts the front end, the <b>AWS EC2 VM</b> runs the back end (8 containers), and <b>Supabase</b> is the database and sign-in. GitHub Actions and Jenkins build and deploy.", "diagram": {"w": 980, "h": 430, "groups": [{"x": 250, "y": 150, "w": 470, "h": 262, "label": "AWS EC2 t4g.large (Graviton, arm64)", "sub": "2 vCPU · 8 GB RAM · 4 GB swap", "color": "green"}], "nodes": [{"id": "br", "x": 20, "y": 200, "w": 180, "h": 80, "label": "Browser", "icon": "📱", "color": "blue", "lines": ["owner or employee"]}, {"id": "cf", "x": 20, "y": 30, "w": 200, "h": 74, "label": "Cloudflare Pages", "icon": "☁️", "color": "amber", "lines": ["static Next.js 15 (out/)"]}, {"id": "gh", "x": 270, "y": 30, "w": 200, "h": 74, "label": "GitHub Actions", "icon": "🐙", "color": "slate", "lines": ["test · terraform · SSH"]}, {"id": "dh", "x": 520, "y": 30, "w": 180, "h": 74, "label": "Docker Hub", "icon": "🐳", "color": "blue", "lines": ["arm64 images"]}, {"id": "gg", "x": 760, "y": 30, "w": 200, "h": 74, "label": "Google", "icon": "🔐", "color": "red", "lines": ["sign-in (OAuth)"]}, {"id": "ng", "x": 270, "y": 216, "w": 150, "h": 80, "label": "nginx", "icon": "🛡️", "color": "green", "lines": ["API proxy · TLS"]}, {"id": "svc", "x": 446, "y": 200, "w": 254, "h": 112, "label": "Spring Boot services", "icon": "☕", "color": "blue", "lines": ["login-service · clean-event-service", "owner-notifier · eureka", "kafka · rabbitmq · zipkin"]}, {"id": "jk", "x": 270, "y": 330, "w": 150, "h": 66, "label": "Jenkins", "icon": "🧰", "color": "slate", "dash": true, "lines": ["on the host"]}, {"id": "sb", "x": 760, "y": 200, "w": 200, "h": 112, "label": "Supabase", "icon": "🗄️", "color": "violet", "lines": ["Postgres + Auth + RLS", "allowlist · app_state", "clean_outbox"]}], "edges": [{"from": "br", "to": "cf", "color": "amber", "label": "load front end"}, {"from": "br", "to": "ng", "color": "green", "label": "API + JWT"}, {"from": "ng", "to": "svc", "color": "green"}, {"from": "svc", "to": "sb", "color": "violet", "label": "same JWT"}, {"from": "gh", "to": "jk", "color": "slate", "dash": true, "label": "SSH"}, {"from": "jk", "to": "dh", "color": "blue", "dash": true, "bend": -0.2, "label": "push"}, {"from": "br", "to": "gg", "color": "red", "dash": true, "bend": -0.08, "label": "sign in"}]}}, {"name": "Level 2 · Inside the VM", "note": "<b>Eight containers</b> on one Docker network. Only Nginx publishes 80/443; the services' ports are bound to 127.0.0.1 for health checks. Jenkins runs on the host, not in a container.", "diagram": {"w": 980, "h": 470, "groups": [{"x": 12, "y": 12, "w": 956, "h": 446, "label": "AWS EC2 t4g.large (Graviton, arm64)", "sub": "2 vCPU · 8 GB RAM · 4 GB swap · Docker Compose", "color": "green"}], "nodes": [{"id": "ng", "x": 32, "y": 70, "w": 200, "h": 96, "label": "nginx", "icon": "🛡️", "color": "green", "lines": ["64 MB · 80/443 public", "TLS · CORS · rate limits", "routes 3 API paths"]}, {"id": "lg", "x": 280, "y": 60, "w": 210, "h": 80, "label": "login-service", "icon": "☕", "color": "blue", "lines": ["512 MB · 127.0.0.1:18081", "JWT filter · employee_home"]}, {"id": "cl", "x": 280, "y": 160, "w": 210, "h": 80, "label": "clean-event-service", "icon": "☕", "color": "blue", "titleSize": 13, "lines": ["576 MB · 127.0.0.1:18082", "JWT · Kafka · outbox relay"]}, {"id": "nt", "x": 280, "y": 260, "w": 210, "h": 80, "label": "owner-notifier", "icon": "☕", "color": "blue", "lines": ["448 MB · 127.0.0.1:18083", "RabbitMQ consumer · admin API"]}, {"id": "kf", "x": 540, "y": 120, "w": 190, "h": 70, "label": "kafka", "icon": "📨", "color": "slate", "lines": ["768 MB · KRaft · volume"]}, {"id": "rb", "x": 540, "y": 240, "w": 190, "h": 70, "label": "rabbitmq", "icon": "🐇", "color": "amber", "lines": ["512 MB · durable queue"]}, {"id": "eu", "x": 780, "y": 70, "w": 170, "h": 70, "label": "eureka", "icon": "🧭", "color": "violet", "lines": ["384 MB · discovery"]}, {"id": "zp", "x": 780, "y": 170, "w": 170, "h": 70, "label": "zipkin", "icon": "🔭", "color": "slate", "lines": ["384 MB · traces"]}, {"id": "env", "x": 32, "y": 210, "w": 200, "h": 84, "label": ".env (chmod 600)", "icon": "🔒", "color": "amber", "dash": true, "lines": ["SUPABASE_URL · ANON_KEY", "OUTBOX_RELAY_TOKEN"]}, {"id": "jk", "x": 32, "y": 340, "w": 200, "h": 90, "label": "Jenkins (host)", "icon": "🧰", "color": "slate", "dash": true, "lines": ["arm64 build · Docker Hub", "compose up --wait"]}, {"id": "sum", "x": 560, "y": 360, "w": 390, "h": 76, "label": "8 containers · about 3.6 GB of limits", "icon": "📦", "color": "green", "dash": true, "lines": ["every JVM: heap cap, metaspace cap, exit on OOM", "restart: unless-stopped · health checks"]}], "edges": [{"from": "ng", "to": "lg", "color": "green"}, {"from": "ng", "to": "cl", "color": "green"}, {"from": "ng", "to": "nt", "color": "green"}, {"from": "cl", "to": "kf", "color": "slate"}, {"from": "cl", "to": "rb", "color": "amber"}, {"from": "rb", "to": "nt", "color": "amber", "bend": 0.15}, {"from": "lg", "to": "eu", "color": "violet", "dash": true, "bend": -0.12, "label": "register"}, {"from": "kf", "to": "zp", "color": "slate", "dash": true, "faint": true}, {"from": "env", "to": "cl", "color": "amber", "dash": true, "label": "env_file"}]}}, {"name": "Level 3 · Inside the services", "note": "Every service runs the same <b>JWT filter</b> on <span class='mono'>/api/*</span> before any handler, then calls Supabase with the same JWT. The <b>outbox</b> sits between Kafka and RabbitMQ so no tap is lost.", "diagram": {"w": 980, "h": 420, "nodes": [{"id": "jf", "x": 20, "y": 160, "w": 190, "h": 96, "label": "JwtFilter", "icon": "🛂", "color": "red", "lines": ["in every service", "RS256/ES256 · JWKS", "no valid JWT → 401"]}, {"id": "eh", "x": 270, "y": 30, "w": 220, "h": 80, "label": "EmployeeHome", "icon": "🏠", "color": "blue", "lines": ["login-service", "my_access + employee_home"]}, {"id": "ct", "x": 270, "y": 160, "w": 220, "h": 80, "label": "CleanTaps", "icon": "🧹", "color": "blue", "lines": ["clean-event-service", "clean_details → Kafka"]}, {"id": "ob", "x": 540, "y": 160, "w": 220, "h": 96, "label": "Outbox", "icon": "📤", "color": "amber", "lines": ["Kafka listener → outbox_store", "relay → RabbitMQ (confirm)", "→ outbox_mark_relayed"]}, {"id": "on", "x": 540, "y": 310, "w": 220, "h": 80, "label": "OwnerNotifier", "icon": "🔔", "color": "green", "lines": ["owner-notifier", "latest 100 · admins only"]}, {"id": "rpc", "x": 790, "y": 30, "w": 170, "h": 80, "label": "SupabaseRpc", "icon": "🔌", "color": "violet", "lines": ["PostgREST over HTTPS", "user JWT or relay token"]}, {"id": "sb", "x": 790, "y": 170, "w": 170, "h": 76, "label": "Supabase", "icon": "🗄️", "color": "violet", "dash": true, "lines": ["functions · RLS"]}], "edges": [{"from": "jf", "to": "eh", "color": "red"}, {"from": "jf", "to": "ct", "color": "red"}, {"from": "jf", "to": "on", "color": "red", "bend": 0.1}, {"from": "eh", "to": "rpc", "color": "violet"}, {"from": "ct", "to": "ob", "color": "slate", "label": "Kafka"}, {"from": "ob", "to": "on", "color": "amber", "label": "RabbitMQ"}, {"from": "ob", "to": "sb", "color": "violet"}, {"from": "rpc", "to": "sb", "color": "violet"}]}}], "containers": [{"name": "nginx", "image": "nginx:stable-alpine", "mem": "64 MB", "ports": "80, 443 (public)", "does": "Only the reverse proxy for the API, with HTTPS (TLS) and CORS for Cloudflare Pages. It routes <span class='mono'>/api/login</span> → login-service, <span class='mono'>/api/cleans</span> → clean-event-service and <span class='mono'>/api/notifications/latest</span> → owner-notifier. It never serves the front end."}, {"name": "login-service", "image": "Spring Boot 3.4 · Java 17", "mem": "512 MB (heap 256 MB)", "ports": "127.0.0.1:18081", "does": "Employee start screen. Its JWT filter checks the Google-sign-in token; then it asks Supabase (same JWT) for the allowlist row and today's and tomorrow's apartments."}, {"name": "clean-event-service", "image": "Spring Boot 3.4 · Java 17", "mem": "576 MB (heap 288 MB)", "ports": "127.0.0.1:18082", "does": "\"I have cleaned this place\". Checks the JWT and the apartment (clean_details), puts the event on Kafka and waits for the ack. A Kafka listener writes it to the Supabase outbox; a relay publishes PENDING rows to RabbitMQ with confirms and marks them RELAYED."}, {"name": "owner-notifier", "image": "Spring Boot 3.4 · Java 17", "mem": "448 MB (heap 224 MB)", "ports": "127.0.0.1:18083", "does": "Reads the RabbitMQ queue and keeps the latest owner notices. <span class='mono'>GET /api/notifications/latest</span> is for admins only (JWT + allowlist)."}, {"name": "eureka", "image": "Spring Cloud Netflix Eureka", "mem": "384 MB (heap 192 MB)", "ports": "internal", "does": "Service discovery: the three Spring services register here so they can find each other by name. Nginx does not need it."}, {"name": "kafka", "image": "apache/kafka:3.9.1 (KRaft)", "mem": "768 MB (heap 384 MB)", "ports": "internal", "does": "Durable first stop for every clean tap (topic <span class='mono'>clean-events</span>). The tap is accepted only after Kafka acknowledges it."}, {"name": "rabbitmq", "image": "rabbitmq:4.1-alpine", "mem": "512 MB", "ports": "internal", "does": "Queue <span class='mono'>owner-notifications</span> between the outbox relay and owner-notifier, with publisher confirms."}, {"name": "zipkin", "image": "openzipkin/zipkin:3", "mem": "384 MB (heap 160 MB)", "ports": "127.0.0.1:9411", "does": "Distributed tracing: every request and message carries a trace id across the services (Micrometer Tracing + Brave)."}], "notContainers": "the front end (Cloudflare Pages), Supabase (hosted database + Auth, no local Postgres), Google (sign-in) and Jenkins (a service on the VM host).", "feDiagram": {"w": 520, "h": 300, "nodes": [{"id": "git", "x": 16, "y": 20, "w": 150, "h": 64, "label": "GitHub", "icon": "🐙", "color": "slate", "lines": ["push to branch"]}, {"id": "cf", "x": 196, "y": 20, "w": 168, "h": 64, "label": "Pages build", "icon": "⚙️", "color": "amber", "lines": ["next build → out/"]}, {"id": "cdn", "x": 196, "y": 130, "w": 168, "h": 72, "label": "Cloudflare Pages", "icon": "☁️", "color": "amber", "lines": ["static HTML, JS, CSS", "global CDN"]}, {"id": "br", "x": 16, "y": 130, "w": 150, "h": 72, "label": "Browser", "icon": "📱", "color": "blue", "lines": ["owner or employee"]}, {"id": "ng", "x": 360, "y": 226, "w": 150, "h": 64, "label": "Nginx", "icon": "🚫", "color": "green", "dash": true, "lines": ["API only, no front end"]}], "edges": [{"from": "git", "to": "cf", "color": "slate"}, {"from": "cf", "to": "cdn", "color": "amber", "label": "deploy out/"}, {"from": "cdn", "to": "br", "color": "amber", "label": "static files"}, {"from": "br", "to": "ng", "color": "green", "label": "API calls only", "bend": 0.15}]}, "flow": {"label": "Request flow", "diagram": {"w": 980, "h": 410, "groups": [{"x": 220, "y": 106, "w": 568, "h": 296, "label": "AWS EC2 VM", "color": "green"}], "nodes": [{"id": "wa", "x": 16, "y": 16, "w": 170, "h": 64, "label": "WhatsApp", "icon": "💬", "color": "green", "lines": ["message + photos"]}, {"id": "cf", "x": 236, "y": 16, "w": 200, "h": 64, "label": "Cloudflare Pages", "icon": "☁️", "color": "amber", "lines": ["static front end"]}, {"id": "br", "x": 16, "y": 320, "w": 170, "h": 76, "label": "Browser", "icon": "📱", "color": "blue", "lines": ["employee / owner"]}, {"id": "ng", "x": 236, "y": 210, "w": 150, "h": 76, "label": "nginx", "icon": "🛡️", "color": "green", "lines": [":443 TLS · CORS"]}, {"id": "lg", "x": 420, "y": 128, "w": 180, "h": 58, "label": "login-service", "icon": "☕", "color": "blue", "lines": ["/api/login"]}, {"id": "cl", "x": 420, "y": 218, "w": 180, "h": 68, "label": "clean-event-service", "icon": "☕", "color": "blue", "titleSize": 13, "lines": ["/api/cleans · outbox relay"]}, {"id": "nt", "x": 420, "y": 330, "w": 180, "h": 64, "label": "owner-notifier", "icon": "☕", "color": "blue", "lines": ["admin notices"]}, {"id": "kf", "x": 636, "y": 150, "w": 136, "h": 58, "label": "kafka", "icon": "📨", "color": "slate", "lines": ["clean-events"]}, {"id": "rb", "x": 636, "y": 300, "w": 136, "h": 58, "label": "rabbitmq", "icon": "🐇", "color": "amber", "lines": ["owner-notifications"]}, {"id": "sb", "x": 806, "y": 190, "w": 164, "h": 116, "label": "Supabase", "icon": "🗄️", "color": "violet", "lines": ["clean_details()", "outbox_store()", "clean_outbox", "my_access()"]}]}, "steps": [{"from": "cf", "to": "br", "label": "HTML, JS, CSS", "color": "amber", "callout": "served by Cloudflare's CDN", "text": "The browser loads the static front end from <b>Cloudflare Pages</b>. The VM is not involved."}, {"from": "br", "to": "br", "callout": "tap: \"I have cleaned this place\"", "text": "The employee, signed in with Google, taps a tile."}, {"from": "br", "to": "ng", "label": "POST /api/cleans + JWT", "text": "The front end calls <span class='mono'>POST /api/cleans</span> with <span class='mono'>Authorization: Bearer &lt;JWT&gt;</span>."}, {"from": "ng", "to": "cl", "label": "proxy", "color": "green", "text": "Nginx terminates TLS, applies CORS and the rate limit, and routes the path to <b>clean-event-service</b>."}, {"from": "cl", "to": "cl", "callout": "JWT verified first", "text": "The service's JWT filter checks the signature (JWKS), expiry, issuer and audience before any handler runs. Bad token → 401."}, {"from": "cl", "to": "sb", "label": "clean_details(JWT)", "color": "violet", "text": "With the <b>same JWT</b>, Supabase checks the allowlist and that this apartment is the employee's that day."}, {"from": "cl", "to": "kf", "label": "publish, wait for ack", "color": "slate", "text": "The checked event goes to Kafka topic <span class='mono'>clean-events</span>; the request waits for the broker's acknowledgement."}, {"from": "cl", "to": "br", "label": "202 accepted", "color": "green", "bend": 0.12, "text": "The API answers 202 and the tile turns green."}, {"from": "br", "to": "wa", "label": "wa.me link", "color": "green", "text": "The same tap opens <b>WhatsApp</b> with \"I have cleaned this place: …\" so the employee can send photos."}, {"from": "kf", "to": "cl", "label": "listener", "color": "slate", "bend": 0.25, "text": "A Kafka listener in clean-event-service receives the event (redelivered with back-off if the next step fails)."}, {"from": "cl", "to": "sb", "label": "outbox_store → PENDING", "color": "violet", "bend": -0.2, "callout": "transactional outbox", "text": "It stores the event as a <b>PENDING</b> row in <span class='mono'>clean_outbox</span> (relay token, duplicates ignored)."}, {"from": "cl", "to": "rb", "label": "relay + confirm", "color": "amber", "text": "The scheduled relay publishes PENDING rows to RabbitMQ and waits for the publisher confirm, then marks them <b>RELAYED</b>."}, {"from": "rb", "to": "nt", "label": "owner-notifications", "color": "amber", "text": "owner-notifier consumes the queue and keeps the latest owner notices."}, {"from": "ng", "to": "nt", "label": "GET /api/notifications/latest", "color": "green", "text": "An owner (admin JWT) can read the notices through Nginx; employees get 403."}]}, "auth": {"label": "Google sign-in and JWT check", "diagram": {"w": 980, "h": 380, "nodes": [{"id": "br", "x": 24, "y": 150, "w": 170, "h": 76, "label": "Browser", "icon": "📱", "color": "blue", "lines": ["owner or employee"]}, {"id": "gg", "x": 270, "y": 20, "w": 190, "h": 70, "label": "Google", "icon": "🔐", "color": "red", "lines": ["account chooser"]}, {"id": "sa", "x": 540, "y": 20, "w": 200, "h": 70, "label": "Supabase Auth", "icon": "🪪", "color": "violet", "lines": ["issues the JWT (RS256/ES256)"]}, {"id": "al", "x": 770, "y": 150, "w": 190, "h": 90, "label": "Allowlist", "icon": "📋", "color": "violet", "lines": ["my_access()", "2 admins + employees", "RLS on every table"]}, {"id": "api", "x": 410, "y": 270, "w": 230, "h": 86, "label": "Spring Boot API", "icon": "☕", "color": "blue", "lines": ["JWT filter runs first", "then the handler"]}, {"id": "jw", "x": 720, "y": 290, "w": 170, "h": 64, "label": "JWKS (public keys)", "icon": "🔑", "color": "slate", "dash": true, "lines": ["cached in memory"]}]}, "steps": [{"from": "br", "to": "gg", "label": "Sign in with Google", "text": "The user taps <b>Owner sign-in</b> or <b>Employee sign-in</b>. Both open Google."}, {"from": "gg", "to": "sa", "label": "email proven", "text": "Google verifies the account and hands the verified email to Supabase Auth (Google provider). No password exists anywhere."}, {"from": "sa", "to": "br", "label": "JWT", "color": "violet", "text": "Supabase Auth returns a session with a signed <b>JWT</b> (RS256/ES256), stored by supabase-js in the browser."}, {"from": "br", "to": "al", "label": "my_access() + JWT", "color": "violet", "text": "The app calls <span class='mono'>my_access()</span> with the JWT. Only Google sign-ins whose email is on the <b>allowlist</b> get a row."}, {"from": "al", "to": "br", "label": "admin / employee / refused", "color": "violet", "callout": "not on the list → signed out", "text": "<b>admin</b> → owner app (talks to Supabase directly, admin-only RLS). <b>employee</b> → tiles from the API. <b>No row</b> → signed out and refused."}, {"from": "br", "to": "api", "label": "Authorization: Bearer JWT", "color": "green", "text": "Every API call carries the JWT in the <span class='mono'>Authorization</span> header."}, {"from": "api", "to": "jw", "label": "kid → key", "color": "slate", "text": "The JWT filter finds the signing key by <span class='mono'>kid</span> in the cached JWKS (refetched only on key rotation)."}, {"from": "api", "to": "api", "callout": "signature, exp, iss, aud, role", "text": "It checks the signature (RS256/ES256 only), <span class='mono'>exp</span>, <span class='mono'>iss</span>, <span class='mono'>aud</span> and <span class='mono'>role</span>. Any failure → <b>401</b> before any code runs."}, {"from": "api", "to": "al", "label": "same JWT", "color": "violet", "text": "The API calls Supabase with <b>the same JWT</b>, so the allowlist and RLS apply again. No service_role key is used."}, {"from": "api", "to": "br", "label": "200 / 202", "color": "green", "text": "Only then does the API answer: the employee's tiles, or the recorded clean."}]}, "secrets": [["SSH_PRIVATE_KEY", "deploy", "Private key the workflow uses to SSH to the VM"], ["GH_TOKEN", "deploy", "GitHub token: API check and git fetch on the VM (never saved there)"], ["DOCKERHUB_USERNAME", "deploy", "Docker Hub user that owns the images"], ["DOCKERHUB_TOKEN", "deploy", "Docker Hub access token (Jenkins secret file on the VM, mode 600)"], ["JENKINS_ADMIN_PASSWORD", "deploy", "Jenkins admin password"], ["SUPABASE_URL", "deploy, setup", "https://&lt;ref&gt;.supabase.co"], ["SUPABASE_ANON_KEY", "deploy", "Public anon key, <b>never</b> service_role"], ["OUTBOX_RELAY_TOKEN", "deploy, setup", "Random 32+ characters; Supabase keeps only its SHA-256"], ["GOOGLE_OAUTH_CLIENT_ID", "setup", "Google OAuth client ID"], ["GOOGLE_OAUTH_CLIENT_SECRET", "setup", "Google OAuth client secret"], ["SUPABASE_ACCESS_TOKEN", "setup", "Supabase Management API token, used only in GitHub Actions"], ["AWS_ROLE_ARN", "deploy", "IAM role GitHub assumes through OIDC (no static AWS keys)"], ["SSH_PUBLIC_KEY", "deploy", "Public half of SSH_PRIVATE_KEY, installed on the instance"], ["SSH_CIDR", "deploy", "Who may reach port 22"], ["TF_STATE_BUCKET", "deploy", "S3 bucket for Terraform state"]]};
+const $ = (s) => document.querySelector(s);
+const NS = "http://www.w3.org/2000/svg";
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const COLORS = {accent:["#ea580c","#fff1e8"],blue:["#2563eb","#e8efff"],green:["#059669","#e3f6ee"],violet:["#7c3aed","#f1eafe"],amber:["#b45309","#fdf3e1"],slate:["#475569","#eef0f4"],red:["#dc2626","#fde8e8"]};
+
+document.title = CFG.title;
+$("#title").textContent = CFG.title;
+$("#subtitle").textContent = CFG.subtitle;
+$("#badges").innerHTML = CFG.badges.map((b) => `<span class="badge">${b}</span>`).join("");
+$("#kpis").innerHTML = CFG.kpis.map((k) => `<div class="panel kpi"><span class="n">${esc(k.n)}</span><span class="l">${esc(k.l)}</span></div>`).join("");
+$("#foot").textContent = CFG.footer;
+
+/* ---------- generic SVG helpers ---------- */
+function el(tag, attrs, parent) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function svgRoot(w, h, label) {
+  const s = el("svg", {viewBox:`0 0 ${w} ${h}`, class:"diagram", role:"img", "aria-label":label});
+  const defs = el("defs", {}, s);
+  for (const [name, [c]] of Object.entries(COLORS)) {
+    const m = el("marker", {id:`arr-${name}`, viewBox:"0 0 10 10", refX:"9", refY:"5", markerWidth:"7", markerHeight:"7", orient:"auto-start-reverse"}, defs);
+    el("path", {d:"M0,0 L10,5 L0,10 z", fill:c}, m);
+  }
+  const f = el("filter", {id:"sh", x:"-10%", y:"-10%", width:"120%", height:"130%"}, defs);
+  el("feDropShadow", {dx:"0", dy:"2", stdDeviation:"2.5", "flood-opacity":".12"}, f);
+  return s;
+}
+function box(s, n) {
+  const [c, bg] = COLORS[n.color || "slate"];
+  const g = el("g", {"data-id": n.id}, s);
+  el("rect", {x:n.x, y:n.y, width:n.w, height:n.h, rx:12, fill:n.fill || bg, stroke:c, "stroke-width":n.dash ? 1.5 : 2, "stroke-dasharray": n.dash ? "6 5" : "none", filter: n.dash ? "" : "url(#sh)"}, g);
+  if (n.icon) { const t = el("text", {x:n.x + 12, y:n.y + 26, "font-size":18}, g); t.textContent = n.icon; }
+  const t = el("text", {x:n.x + (n.icon ? 36 : 12), y:n.y + 24, "font-size":n.titleSize || 14, "font-weight":700, fill:c}, g); t.textContent = n.label;
+  (n.lines || []).forEach((line, i) => {
+    const l = el("text", {x:n.x + 12, y:n.y + 44 + i * 16, "font-size":11.5, fill:"#4a5263"}, g); l.textContent = line;
+  });
+  return g;
+}
+function center(n, side) {
+  const cx = n.x + n.w / 2, cy = n.y + n.h / 2;
+  if (side === "l") return [n.x, cy]; if (side === "r") return [n.x + n.w, cy];
+  if (side === "t") return [cx, n.y]; if (side === "b") return [cx, n.y + n.h];
+  return [cx, cy];
+}
+function edgePoints(a, b) {
+  const [ax, ay] = center(a), [bx, by] = center(b);
+  const dx = bx - ax, dy = by - ay;
+  const sa = Math.abs(dx) * a.h > Math.abs(dy) * a.w ? (dx > 0 ? "r" : "l") : (dy > 0 ? "b" : "t");
+  const sb = Math.abs(dx) * b.h > Math.abs(dy) * b.w ? (dx > 0 ? "l" : "r") : (dy > 0 ? "t" : "b");
+  return [center(a, sa), center(b, sb)];
+}
+function arrow(s, a, b, e) {
+  const [p, q] = edgePoints(a, b);
+  const off = e.bend || 0;
+  const mx = (p[0] + q[0]) / 2 - (q[1] - p[1]) * off, my = (p[1] + q[1]) / 2 + (q[0] - p[0]) * off;
+  const d = `M${p[0]},${p[1]} Q${mx},${my} ${q[0]},${q[1]}`;
+  const color = e.color || "slate";
+  const path = el("path", {d, fill:"none", stroke:COLORS[color][0], "stroke-width":2, "stroke-dasharray": e.dash ? "5 5" : "none", "marker-end":`url(#arr-${color})`, opacity: e.faint ? .35 : 1}, s);
+  if (e.label) {
+    const tx = (p[0] + 2 * mx + q[0]) / 4, ty = (p[1] + 2 * my + q[1]) / 4 - 6;
+    const w = e.label.length * 6.1 + 12;
+    el("rect", {x:tx - w / 2, y:ty - 12, width:w, height:17, rx:5, fill:"#fff", stroke:"#e5e7eb"}, s);
+    const t = el("text", {x:tx, y:ty, "font-size":11, "text-anchor":"middle", fill:"#334155"}, s); t.textContent = e.label;
+  }
+  return path;
+}
+function drawDiagram(container, d, label) {
+  const s = svgRoot(d.w, d.h, label);
+  const byId = {};
+  (d.groups || []).forEach((g) => {
+    const [c] = COLORS[g.color || "slate"];
+    el("rect", {x:g.x, y:g.y, width:g.w, height:g.h, rx:16, fill:"none", stroke:c, "stroke-width":2, "stroke-dasharray":"8 6"}, s);
+    const t = el("text", {x:g.x + 14, y:g.y + 22, "font-size":13, "font-weight":700, fill:c}, s); t.textContent = g.label;
+    if (g.sub) { const u = el("text", {x:g.x + 14, y:g.y + 38, "font-size":11, fill:"#64748b"}, s); u.textContent = g.sub; }
+  });
+  d.nodes.forEach((n) => { byId[n.id] = n; box(s, n); });
+  (d.edges || []).forEach((e) => arrow(s, byId[e.from], byId[e.to], e));
+  container.innerHTML = ""; container.appendChild(s);
+  return {svg:s, byId};
+}
+
+/* ---------- 1. deployment phases ---------- */
+(function phases() {
+  const list = $("#phList"), card = $("#phCard"), bar = $("#phBar");
+  let i = 0, timer = null;
+  list.innerHTML = CFG.phases.map((p, k) => `<li data-n="${k + 1}" data-k="${k}">${esc(p.title)}</li>`).join("");
+  function show(k) {
+    i = (k + CFG.phases.length) % CFG.phases.length;
+    const p = CFG.phases[i];
+    [...list.children].forEach((li, n) => { li.className = n < i ? "done" : n === i ? "active" : ""; });
+    card.innerHTML = `<div class="fade"><span class="where">${esc(p.where)}</span><h3>${i + 1}. ${esc(p.title)}</h3><p>${p.text}</p>${p.items ? "<ul>" + p.items.map((x) => `<li>${x}</li>`).join("") + "</ul>" : ""}${p.callout ? `<div class="callout">💡 ${p.callout}</div>` : ""}</div>`;
+    bar.style.width = `${((i + 1) / CFG.phases.length) * 100}%`;
+    $("#phCount").textContent = `Phase ${i + 1} of ${CFG.phases.length}`;
+  }
+  function stop() { clearInterval(timer); timer = null; $("#phPlay").textContent = "▶ Play"; }
+  $("#phPlay").onclick = () => {
+    if (timer) return stop();
+    $("#phPlay").textContent = "❚❚ Pause";
+    timer = setInterval(() => { if (i === CFG.phases.length - 1) { stop(); return; } show(i + 1); }, 3800);
+  };
+  $("#phNext").onclick = () => { stop(); show(i + 1); };
+  $("#phPrev").onclick = () => { stop(); show(i - 1); };
+  list.onclick = (e) => { const li = e.target.closest("li"); if (li) { stop(); show(Number(li.dataset.k)); } };
+  show(0);
+})();
+
+/* ---------- 2. architecture levels ---------- */
+(function architecture() {
+  const tabs = $("#archTabs"), view = $("#archView");
+  tabs.innerHTML = CFG.levels.map((l, k) => `<button class="btn" data-k="${k}" aria-pressed="${k === 0}">${esc(l.name)}</button>`).join("");
+  function show(k) {
+    [...tabs.children].forEach((b, n) => b.setAttribute("aria-pressed", String(n === k)));
+    drawDiagram(view, CFG.levels[k].diagram, CFG.levels[k].name);
+    view.firstChild.classList.add("fade");
+    $("#archNote").innerHTML = CFG.levels[k].note;
+  }
+  tabs.onclick = (e) => { const b = e.target.closest("button"); if (b) show(Number(b.dataset.k)); };
+  show(0);
+})();
+
+/* ---------- 3. containers ---------- */
+$("#containersLead").innerHTML = `<span class="count"><span>${CFG.containers.length}</span> containers run on the ${esc(CFG.vmName)}</span>`;
+$("#containerCards").innerHTML = CFG.containers.map((c, k) => `<div class="card"><span class="tag">#${k + 1}</span><h4>${esc(c.name)}</h4><div class="meta">${esc(c.image)} · ${esc(c.mem)} · ${esc(c.ports)}</div><p>${c.does}</p></div>`).join("");
+$("#notContainers").innerHTML = `<b>Not containers:</b> ${CFG.notContainers}`;
+
+/* ---------- 4. front end ---------- */
+drawDiagram($("#feSvg"), CFG.feDiagram, "Front end hosting");
+
+/* ---------- animated sequences (5 and 6) ---------- */
+function sequence(prefix, spec) {
+  const host = $(`#${prefix}Svg`), log = $(`#${prefix}Log`);
+  let d, dot, halo, k = -1, timer = null;
+  log.innerHTML = spec.steps.map((s) => `<li>${s.text}</li>`).join("");
+  function base() {
+    d = drawDiagram(host, spec.diagram, spec.label);
+    halo = el("circle", {r:16, fill:"rgba(37,99,235,.15)", opacity:0}, d.svg);
+    dot = el("circle", {r:8, fill:"#2563eb", stroke:"#fff", "stroke-width":3, opacity:0}, d.svg);
+  }
+  function highlight(id, on) {
+    const g = d.svg.querySelector(`g[data-id="${id}"] rect`);
+    if (g) { g.setAttribute("stroke-width", on ? 4 : 2); }
+  }
+  function show(n) {
+    base(); k = n;
+    [...log.children].forEach((li, m) => { li.className = m < n ? "past" : m === n ? "on" : ""; });
+    $(`#${prefix}Count`).textContent = n < 0 ? `${spec.steps.length} steps` : `Step ${n + 1} of ${spec.steps.length}`;
+    for (let m = 0; m < n; m++) {
+      const s = spec.steps[m];
+      if (s.from !== s.to) arrow(d.svg, d.byId[s.from], d.byId[s.to], {color:s.color || "blue", faint:true, bend:s.bend || 0});
+    }
+    if (n < 0) return;
+    const s = spec.steps[n];
+    d.svg.appendChild(halo); d.svg.appendChild(dot);
+    highlight(s.to, true);
+    if (s.from === s.to) {
+      const [x, y] = center(d.byId[s.to]);
+      dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("opacity", 1);
+      halo.setAttribute("cx", x); halo.setAttribute("cy", y); halo.setAttribute("opacity", 1);
+      pulse();
+    } else {
+      const path = arrow(d.svg, d.byId[s.from], d.byId[s.to], {color:s.color || "blue", label:s.label, bend:s.bend || 0});
+      d.svg.appendChild(halo); d.svg.appendChild(dot);
+      travel(path);
+    }
+    if (s.callout) {
+      const n2 = d.byId[s.to];
+      const tx = Math.min(Math.max(n2.x + n2.w / 2, 120), spec.diagram.w - 120);
+      const ty = n2.y + n2.h + 26 > spec.diagram.h - 6 ? n2.y - 14 : n2.y + n2.h + 22;
+      const w = s.callout.length * 6.4 + 22;
+      el("rect", {x:tx - w / 2, y:ty - 15, width:w, height:22, rx:11, fill:"#1d2433"}, d.svg);
+      const t = el("text", {x:tx, y:ty, "font-size":11.5, "text-anchor":"middle", fill:"#fff"}, d.svg); t.textContent = "★ " + s.callout;
+    }
+  }
+  function travel(path) {
+    const len = path.getTotalLength();
+    const t0 = performance.now(), dur = reduce ? 1 : 1100;
+    dot.setAttribute("opacity", 1); halo.setAttribute("opacity", 1);
+    function frame(t) {
+      const p = Math.min(1, (t - t0) / dur);
+      const e = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      const pt = path.getPointAtLength(len * e);
+      dot.setAttribute("cx", pt.x); dot.setAttribute("cy", pt.y);
+      halo.setAttribute("cx", pt.x); halo.setAttribute("cy", pt.y);
+      if (p < 1) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  function pulse() {
+    if (reduce) return;
+    const t0 = performance.now();
+    function frame(t) {
+      const p = ((t - t0) % 900) / 900;
+      halo.setAttribute("r", 12 + p * 18); halo.setAttribute("opacity", 1 - p);
+      if (t - t0 < 1800) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  function stop() { clearInterval(timer); timer = null; $(`#${prefix}Play`).textContent = "▶ Play"; }
+  $(`#${prefix}Play`).onclick = () => {
+    if (timer) return stop();
+    $(`#${prefix}Play`).textContent = "❚❚ Pause";
+    if (k >= spec.steps.length - 1) show(-1);
+    show(k + 1);
+    timer = setInterval(() => { if (k >= spec.steps.length - 1) { stop(); return; } show(k + 1); }, 2600);
+  };
+  $(`#${prefix}Step`).onclick = () => { stop(); show(k >= spec.steps.length - 1 ? 0 : k + 1); };
+  $(`#${prefix}Reset`).onclick = () => { stop(); show(-1); };
+  log.onclick = (e) => { const li = e.target.closest("li"); if (li) { stop(); show([...log.children].indexOf(li)); } };
+  show(-1);
+}
+sequence("fl", CFG.flow);
+sequence("au", CFG.auth);
+
+/* ---------- 7. secrets ---------- */
+$("#secretTable").innerHTML = `<tr><th>GitHub Secret</th><th>Used by</th><th>What it is</th></tr>` +
+  CFG.secrets.map((s) => `<tr><td class="mono">${esc(s[0])}</td><td>${esc(s[1])}</td><td>${s[2]}</td></tr>`).join("");
+</script>
+</body>
+</html>
