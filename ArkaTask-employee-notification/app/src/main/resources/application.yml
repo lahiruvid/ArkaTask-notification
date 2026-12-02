@@ -1,0 +1,58 @@
+server:
+  port: 8080
+  shutdown: graceful
+  # Behind Nginx on the same Docker network; never published to the internet directly.
+  forward-headers-strategy: native
+  max-http-request-header-size: 16KB
+  tomcat:
+    max-swallow-size: 64KB
+    connection-timeout: 10s
+  error:
+    include-message: never
+    include-stacktrace: never
+    whitelabel:
+      enabled: false
+
+spring:
+  application:
+    name: arkatasks-app
+  main:
+    banner-mode: "off"
+  jmx:
+    enabled: false
+  threads:
+    virtual:
+      enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+
+arkatasks:
+  timezone: Europe/Rome
+  supabase:
+    # From GitHub Secrets -> .env on the VM. Public values only: never the service_role key.
+    url: ${SUPABASE_URL:}
+    anon-key: ${SUPABASE_ANON_KEY:}
+  outbox:
+    relay-token: ${OUTBOX_RELAY_TOKEN:}
+    poll-ms: 15000
+    initial-delay-ms: 20000
+    batch: 20
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: false
+
+logging:
+  level:
+    root: INFO
+    org.apache.catalina: WARN
