@@ -69,7 +69,14 @@ server {
     proxy_pass http://$upstream;
   }
 
-  # Everything else, including the internal /api/employees and /api/notifications, stays private.
+  # Owners only: owner-notifier checks the JWT and the admin allowlist itself.
+  location = /api/notifications/latest {
+    limit_req zone=api burst=10 nodelay;
+    set $upstream owner-notifier:8083;
+    proxy_pass http://$upstream;
+  }
+
+  # Everything else stays private.
   location / {
     default_type application/json;
     return 404 '{"error":"Not found."}';

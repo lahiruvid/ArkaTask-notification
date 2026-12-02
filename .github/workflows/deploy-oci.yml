@@ -50,6 +50,9 @@ jobs:
           TF_STATE_BUCKET: ${{ secrets.TF_STATE_BUCKET }}
           TF_STATE_NAMESPACE: ${{ secrets.TF_STATE_NAMESPACE }}
           JENKINS_ADMIN_PASSWORD: ${{ secrets.JENKINS_ADMIN_PASSWORD }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          OUTBOX_RELAY_TOKEN: ${{ secrets.OUTBOX_RELAY_TOKEN }}
         run: |
           set -euo pipefail
           required=(
@@ -57,6 +60,7 @@ jobs:
             OCI_TENANCY_OCID OCI_USER_OCID OCI_FINGERPRINT OCI_PRIVATE_KEY OCI_REGION
             OCI_COMPARTMENT_OCID OCI_SSH_PUBLIC_KEY OCI_SSH_CIDR
             TF_STATE_BUCKET TF_STATE_NAMESPACE JENKINS_ADMIN_PASSWORD
+            SUPABASE_URL SUPABASE_ANON_KEY OUTBOX_RELAY_TOKEN
           )
           missing=()
           pending=()
@@ -84,12 +88,13 @@ jobs:
           [ "${#JENKINS_ADMIN_PASSWORD}" -ge 8 ] || fail "JENKINS_ADMIN_PASSWORD must be at least 8 characters"
           [[ "$DOCKERHUB_USERNAME" =~ ^[a-z0-9]{4,30}$ ]] || fail "DOCKERHUB_USERNAME must be the lowercase Docker Hub user name"
           case "${OCI_AVAILABILITY_DOMAIN_INDEX:-0}" in 0|1|2) ;; *) fail "OCI_AVAILABILITY_DOMAIN_INDEX must be 0, 1, or 2" ;; esac
+          [[ "$OUTBOX_RELAY_TOKEN" =~ ^[A-Za-z0-9_-]{32,}$ ]] || fail "OUTBOX_RELAY_TOKEN must be 32+ characters of A-Z a-z 0-9 _ -"
           echo "All required secrets are set."
 
       - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Check the optional Supabase values (public URL and anon key only)
+      - name: Check the Supabase values (public URL and anon key only, never service_role)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -293,6 +298,8 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          OUTBOX_RELAY_TOKEN: ${{ secrets.OUTBOX_RELAY_TOKEN }}
+          CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
         run: |
           set -euo pipefail
           q() { printf '%q' "$1"; }
@@ -324,6 +331,8 @@ jobs:
           export DOCKERHUB_TOKEN=$(q "$DOCKERHUB_TOKEN")
           export SUPABASE_URL=$(q "${SUPABASE_URL:-}")
           export SUPABASE_ANON_KEY=$(q "${SUPABASE_ANON_KEY:-}")
+          export OUTBOX_RELAY_TOKEN=$(q "$OUTBOX_RELAY_TOKEN")
+          export CORS_ALLOW_ORIGIN=$(q "${CORS_ALLOW_ORIGIN:-}")
           bash /opt/arkatasks/ArkaTask-employee-notification/deploy/vm-jenkins-deploy.sh < /dev/null
           REMOTE
 
