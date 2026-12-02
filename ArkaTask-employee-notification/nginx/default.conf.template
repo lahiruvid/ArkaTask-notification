@@ -1,0 +1,104 @@
+# ArkaTasks Lite: Nginx is ONLY the HTTPS reverse proxy for the API. It never serves the
+# front end (that is on Cloudflare Pages). The nginx image renders this template at start
+# (envsubst, CORS_* variables only). The app is resolved per request through Docker DNS.
+
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+limit_req_zone $binary_remote_addr zone=login:5m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=api:5m rate=60r/m;
+limit_req_status 429;
+
+server_tokens off;
+
+# Small JSON answers only, but gzip keeps the free tier's 1 GB/month egress for real use.
+gzip on;
+gzip_comp_level 5;
+gzip_min_length 256;
+gzip_proxied any;
+gzip_types application/json text/plain;
+gzip_vary on;
+
+server {
+  listen 80 default_server;
+  server_name _;
+  location = /nginx-health {
+    access_log off;
+    default_type text/plain;
+    return 200 "ok\n";
+  }
+  location / {
+    return 301 https://$host$request_uri;
+  }
+}
+
+server {
+  listen 443 ssl default_server;
+  http2 on;
+  server_name _;
+
+  # Cloudflare Origin certificate (from GitHub Secrets) or a self-signed one; see README.md.
+  ssl_certificate /etc/nginx/certs/tls.crt;
+  ssl_certificate_key /etc/nginx/certs/tls.key;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  ssl_session_cache shared:SSL:1m;
+  ssl_session_timeout 1h;
+
+  client_max_body_size 16k;
+
+  proxy_http_version 1.1;
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_connect_timeout 5s;
+  proxy_read_timeout 30s;
+
+  # The front end on Cloudflare Pages calls this API cross-origin with a bearer JWT.
+  add_header Access-Control-Allow-Origin "${CORS_ALLOW_ORIGIN}" always;
+  add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
+  add_header Access-Control-Allow-Headers "Authorization, Content-Type" always;
+  add_header Access-Control-Max-Age "600" always;
+  add_header Vary "Origin" always;
+  add_header X-Content-Type-Options "nosniff" always;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+
+  if ($request_method = OPTIONS) {
+    return 204;
+  }
+
+  location = /nginx-health {
+    access_log off;
+    default_type text/plain;
+    return 200 "ok\n";
+  }
+
+  location = /actuator/health {
+    access_log off;
+    set $upstream app:8080;
+    proxy_pass http://$upstream;
+  }
+
+  # Every /api call is checked for a valid Google-sign-in JWT inside the app.
+  location = /api/login {
+    limit_req zone=login burst=5 nodelay;
+    set $upstream app:8080;
+    proxy_pass http://$upstream;
+  }
+
+  location = /api/cleans {
+    limit_req zone=api burst=20 nodelay;
+    set $upstream app:8080;
+    proxy_pass http://$upstream;
+  }
+
+  location = /api/notifications/latest {
+    limit_req zone=api burst=10 nodelay;
+    set $upstream app:8080;
+    proxy_pass http://$upstream;
+  }
+
+  location / {
+    default_type application/json;
+    return 404 '{"error":"Not found."}';
+  }
+}
