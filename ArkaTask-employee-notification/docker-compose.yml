@@ -2,7 +2,7 @@
 # Supabase is the database and the web UI is on Cloudflare, so neither runs here.
 # Only Nginx is public (80/443). Service ports are bound to 127.0.0.1 for health checks and E2E.
 # Memory limits add up to about 3.6 GB. Jenkins (about 1 GB), Docker builds, and Ubuntu use the
-# rest of the 12 GB, and bootstrap adds 2 GB of swap.
+# rest of the 12 GB, and bootstrap adds 4 GB of swap.
 #
 # Secrets: GitHub Actions writes .env on the VM (chmod 600) and the Java services load it
 # with env_file. Only SUPABASE_URL, SUPABASE_ANON_KEY (public) and OUTBOX_RELAY_TOKEN are in
