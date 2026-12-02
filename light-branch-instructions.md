@@ -1,0 +1,188 @@
+[REDACTED]  - GitHub repo aceess.
+# ArkaTasks: branch instructions
+
+Repository: https://github.com/lahiruvid/ArkaTask-notification
+This file gives instructions only. No code changes were made when it was written.
+
+---
+
+# LITE BRANCH
+
+## L1. Scope
+- Work ONLY on the `light` branch.
+- The Lite-only changes in this section (L1 to L7) apply ONLY to the `light` branch. Do not copy them to the `AWS` or `Oracle` branches.
+- The ALL BRANCHES section below applies to every branch, including Lite (front end, demo page, README, secrets, login and JWT).
+
+## L2. What the app is
+- ArkaTasks runs a cleaning service: about 20 staff across 50+ departments.
+- Key result: daily schedule setup went from about 3 hours to about 30 minutes.
+- The employee dashboard shows tiles for today's and tomorrow's cleaning places.
+- Pressing a tile:
+  1. Marks the place clean in the database (through the Spring Boot backend).
+  2. Opens WhatsApp with an automated "I have cleaned this place" message, so the employee can send photos to the owner.
+- The owner side talks to Supabase directly. The employee side goes through the Spring Boot backend.
+- Light use only. The data is text only, a few kilobytes.
+
+## L3. Exactly TWO containers
+The Lite branch runs EXACTLY TWO containers. No more, no fewer.
+1. **App container:** one Spring Boot 3.4 application on the JVM (Java 21 JRE). This is ONE single Spring Boot app instance (a modular monolith in one JAR), not several services.
+2. **Nginx container:** ONLY reverse-proxies API requests to the app container. It also does TLS (HTTPS) termination and gzip. It does NOT serve the front-end files.
+- The front end (static Next.js 15 files) is ALWAYS hosted on Cloudflare Pages (the cloud). It is NOT a container and NOT served by Nginx.
+- Supabase is hosted by Supabase. It is NOT a container.
+
+## L4. Turning the old services into one app
+- Merge the three Java services (login-service, clean-event-service, owner-notifier) into the ONE Spring Boot app in the app container.
+- Use Supabase as the only database. Remove the local Postgres.
+- Replace Kafka and RabbitMQ with a transactional outbox table in Supabase that the app polls on a schedule. Do not use Redis.
+- Remove Eureka and Zipkin.
+- No Kafka, RabbitMQ, Eureka, Zipkin or Redis anywhere on the Lite branch.
+
+## L5. Memory and runtime settings
+- Spring Boot heap: 256 MB (`-Xmx256m`).
+- Add 1 GB of swap on the VM.
+- Turn on virtual threads: `spring.threads.virtual.enabled=true`.
+
+## L6. Deployment: Google Cloud e2-micro, free tier only
+- One Google Cloud e2-micro VM (1 vCPU, shared; 1 GB RAM), 30 GB standard disk, in us-west1, us-central1 or us-east1 (US regions only).
+- FREE TIER ONLY. Never exceed the free tier limits. Zero billing.
+- Remember the free tier includes only 1 GB/month of outbound traffic.
+
+## L7. Login and security (Supabase Auth with Google sign-in)
+- BOTH login types use Google sign-in (Supabase Auth, Google provider):
+  1. Owner (user) login.
+  2. Employee login.
+- Seed two admin emails in Supabase:
+  - okithaservices@gmail.com
+  - lahiruvid@gmail.com
+- Add-employee form: add a Gmail field next to the phone field.
+  - The email is the login key.
+  - The phone number is only for display and WhatsApp.
+  - The employee's email is added to a Supabase allowlist.
+- Login order: Google verifies the user first, then the app checks the allowlist. Anyone not on the list is refused.
+- A domain restriction is optional. The Supabase allowlist is always checked.
+- No passwords are stored.
+- Remove the phone-only login completely.
+- JWT: after Google sign-in, every API call to the Spring Boot app carries the JWT, and the app checks it before doing anything (same rule as X0).
+
+---
+
+# AWS BRANCH
+
+## A1. Scope
+- Work on the `AWS` branch only for this section. Do not change the `light` branch here.
+
+## A2. Containers: EXACTLY the same as the Oracle branch
+- The AWS branch must run exactly the same containers as the Oracle branch.
+- The ONLY difference is the platform: AWS instead of Oracle Cloud.
+- The Oracle branch's containers (8 in total):
+  1. kafka
+  2. rabbitmq
+  3. zipkin
+  4. eureka
+  5. login-service
+  6. clean-event-service
+  7. owner-notifier
+  8. nginx (HTTPS)
+- No local Postgres container. Supabase is the database (hosted, not a container).
+- The front end (static Next.js 15 files) is hosted on Cloudflare Pages, not in any container.
+- Nginx ONLY reverse-proxies API requests to the Spring Boot services (with HTTPS). It does NOT serve front-end files.
+- Nginx sends each API path to the right Spring Boot service (login-service, clean-event-service or owner-notifier). Copy the routing rules from the Oracle branch's Nginx config.
+- Eureka is service discovery: the Spring Boot services register with Eureka so they can find each other by name. Nginx does not need Eureka.
+- Before building, check this list against the Oracle branch's docker-compose.yml and match it exactly.
+
+## A3. Google SSO sign-in on the AWS branch (the same rule applies to every branch; see X0)
+- Sign-in uses Google SSO through Supabase Auth (Google provider).
+- There are TWO login types, and BOTH use Google SSO:
+  1. Employee login.
+  2. User (owner) login.
+- Two admin Gmail accounts are set up in Supabase:
+  - okithaservices@gmail.com
+  - lahiruvid@gmail.com
+- Anyone who logs in with either of those two emails gets admin access to the whole system.
+- Employees must be on the Supabase allowlist. Anyone not on the list is refused.
+
+## A4. JWT authentication
+- JWT-based authentication must be in place.
+- After Google SSO, every API request carries a JWT, and the backend checks it before doing anything.
+
+## A5. Code quality
+- Fully optimize the code on the AWS branch: fix any issues, bugs or inefficiencies you can see, but keep the multi-container setup.
+
+---
+
+# ALL BRANCHES (Lite, AWS and Oracle)
+
+## X0. Deployment model and login (every branch)
+- Front end: the Next.js 15 front end is compiled (static export). The output folder `out` is deployed to Cloudflare Pages. The front end NEVER runs in a container and is NEVER served by Nginx.
+- Back end: ONLY the back end runs in containers: the Spring Boot services and, on AWS and Oracle, the notification pipeline (Kafka, RabbitMQ and the rest).
+  - Lite: Google Cloud e2-micro.
+  - AWS: AWS.
+  - Oracle: Oracle Cloud.
+- Nginx, on every branch, is ONLY the API reverse proxy (with HTTPS).
+- Google SSO sign-in (Supabase Auth, Google provider) on every branch, for BOTH employee and owner logins.
+- The two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com) get admin access on every branch.
+- JWT is checked on every API call on every branch.
+
+## X1. Keep every requirement above
+- AWS containers match Oracle exactly (only the platform differs).
+- Google SSO on all three branches, for BOTH employee and owner logins.
+- The two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com) get admin access.
+- JWT checked on every API call.
+
+## X2. Front-end optimization
+- Fully optimize the Next.js 15 front-end code on every branch.
+- Fix any issues, bugs or inefficiencies you find.
+- Keep it a static front end.
+- The front end is ALWAYS hosted on Cloudflare Pages on every branch (Lite, AWS, Oracle).
+- On every branch, Nginx ONLY reverse-proxies API requests to Spring Boot. It never serves front-end files.
+
+## X3. One demo HTML page per branch
+After development, each branch (Lite, AWS, Oracle) must produce ONE standalone HTML page.
+- The user must be able to open it directly from his computer in a browser (double-click the file; no server, no internet needed).
+- It must be visual and easy to follow (diagrams, boxes and arrows, step by step), not just text.
+- Each page must clearly show:
+  1. Every deployment phase, in order.
+  2. The architecture at each level.
+  3. How many containers run, and what each container does.
+  4. Where the front end lives (Cloudflare Pages for the static files).
+  5. How a request flows: the browser loads the front end from Cloudflare Pages, then the front end calls the API: browser -> Nginx -> Spring Boot -> Supabase.
+  6. How Google SSO login and the JWT check work.
+- Suggested names: `demo-lite.html`, `demo-aws.html`, `demo-oracle.html`.
+
+### X3.1 Make the demo pages visually rich
+- Use animations, diagrams and images so the full workflow is super clear for human developers.
+- Show the deployment phases step by step (for example, an animated timeline or stepper).
+- Show the container architecture as a diagram, with one labelled box per container.
+- Animate the request flow:
+  1. The browser loads the static front end from Cloudflare Pages.
+  2. The front end sends API calls to Nginx.
+  3. Nginx passes them to Spring Boot.
+  4. Spring Boot reads and writes data in Supabase.
+- Add visual callouts (labels, notes, highlights) at each important step.
+- Because the page must open from the computer with no internet, put all images, styles and scripts inside the one HTML file (inline SVG, inline CSS and JavaScript, base64 images). Do not load anything from the web.
+
+## X4. One README.md per branch
+Each branch (Lite, AWS, Oracle) must include a README.md written for BOTH AI models and humans to read.
+It must contain everything about that branch:
+1. How many containers run.
+2. What each container is and what it does.
+3. The deployment platform and plan, with its cost rules (Lite: Google Cloud e2-micro, free tier only, never exceed the free tier limits).
+4. Front-end hosting: Cloudflare Pages (Nginx only proxies API calls).
+5. Google SSO setup in Supabase, including the two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com).
+6. The employee login flow and the owner login flow (both Google SSO).
+7. How JWT is used (checked on every API call).
+8. The load: about 20 staff across 50+ departments.
+9. The key result: daily schedule setup cut from about 3 hours to about 30 minutes.
+10. Every secret key name the team must add to GitHub Secrets for that branch (names only, never the values). See X5.
+- Write it in clear, plain English, with headings and short lists, so a person or a model can read it quickly.
+
+## X5. Secrets (all branches)
+- All secret values are stored in GitHub Secrets: Supabase keys, the Google OAuth client ID and secret, the GitHub token, database passwords and JWT signing keys.
+- GitHub Actions passes them during deploy and writes a locked-down `.env` file on the VM over SSH (`chmod 600`, owned by the deploy user).
+- Docker Compose loads that `.env` file (`env_file: .env`).
+- Spring Boot 3.4 reads the values as environment variables natively, for example `${SUPABASE_URL}` in `application.yml`. No extra code is needed.
+- Do NOT hardcode any secrets in source code.
+- Do NOT commit the `.env` file to the repository. Add `.env` to `.gitignore`. Commit only a `.env.example` with key names and empty values.
+- Do NOT use a cloud secrets manager on the free-tier Lite branch. Use AWS Secrets Manager or SSM Parameter Store only for paid setups.
+- The Supabase service role key never goes on the VM or in the front end. Only the Supabase URL and the public anon key go there.
+- The README.md for each branch must list every secret key name the team needs to add to GitHub Secrets.
