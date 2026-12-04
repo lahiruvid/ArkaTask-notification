@@ -1,219 +1,421 @@
-﻿# ArkaTasks Lite (`light` branch)
+# ArkaTasks Lite (`light`)
 
-ArkaTasks runs the cleaning schedule for DClean: about **20 staff across 50+ departments**
-(apartments). Daily schedule setup went from **about 3 hours to about 30 minutes**.
+Cleaning schedule for DClean (~20 staff, 50+ apartments). Daily setup: **~3h → ~30min**.
 
-This branch is the smallest way to run the employee side. It uses **two containers** on
-**one free Google Cloud e2-micro VM**.
+Offline walkthrough: [`demo-lite.html`](demo-lite.html).
 
-> For AI models: everything about this branch is in this file. The visual walkthrough is
-> [`demo-lite.html`](demo-lite.html). Open it in a browser; it needs no internet.
+## Stack (exactly 2 containers)
+
+| Piece | Where | Role |
+|---|---|---|
+| Next.js 15 (`out/`) | Cloudflare Pages | Front end — never in a container |
+| `app` | GCP e2-micro | Spring Boot 3.4 · Java 21 · heap 256 MB |
+| `nginx` | GCP e2-micro | HTTPS API proxy only (no static files) |
+| Database / Auth | Supabase | Hosted — not a container |
+
+No Kafka, RabbitMQ, Eureka, Zipkin, Redis, or local Postgres.
+
+```
+Browser → Cloudflare Pages (UI)
+       → Nginx :443 → app :8080 → Supabase (JWT)
+Owner data path: Browser → Supabase (admin JWT, RLS)
+```
+
+## API
+
+- `POST /api/login` — employee tiles (today / tomorrow)
+- `POST /api/cleans` — mark cleaned → `clean_outbox`
+- `GET /api/notifications/latest` — admin feed
+- `GET /actuator/health` — health (no JWT)
+
+Outbox relay every 15s replaces Kafka/RabbitMQ.
+
+## Platform
+
+- **1× e2-micro**, free tier only (us-west1 / us-central1 / us-east1)
+- 30 GB pd-standard · 1 GB swap · no LB / static IP / paid secrets manager
+- Push to `light` → `.github/workflows/deploy-lite.yml` (test → GHCR → SSH → compose)
+
+## Auth
+
+- Google SSO for **owner** and **employee** (no passwords, no phone login)
+- Admins: `okithaservices@gmail.com`, `lahiruvid@gmail.com`
+- Employee Gmail → allowlist; phone = WhatsApp/display only
+- JWT (RS256/ES256) checked on every `/api/*` call; same JWT to Supabase
+
+## Secrets (names only)
+
+`SSH_PRIVATE_KEY` · `VM_HOST` · `VM_USER` · `GH_TOKEN` · `SUPABASE_URL` · `SUPABASE_ANON_KEY` · `OUTBOX_RELAY_TOKEN` · `GOOGLE_OAUTH_CLIENT_ID` · `GOOGLE_OAUTH_CLIENT_SECRET` · `SUPABASE_ACCESS_TOKEN` · optional: `VM_SSH_KNOWN_HOSTS`, `TLS_CERT_PEM`, `TLS_KEY_PEM`
+
+Variable: `CORS_ALLOW_ORIGIN`  
+Pages env: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE_URL`
+
+Never put `service_role` on the VM or in the front end.
+
+## Layout
+
+```
+src/                          Next.js front end
+supabase/schema.sql           Schema + RLS + allowlist
+ArkaTask-employee-notification/
+  app/                        Spring Boot monolith
+  nginx/                      API proxy template
+  docker-compose.yml          2 services
+  deploy/ · terraform-gcp/    VM bootstrap / one-shot create
+.github/workflows/            deploy-lite + supabase-setup
+```
+
+## Local
+
+```bash
+npm ci && npm run dev
+cd ArkaTask-employee-notification/app && mvn verify
+```
+
+## Client Access Guide
+
+# ArkaTasks — Client Access Guide
+
+**DClean · Cleaning schedule app**
+
+**PRIVATE** — Keep this document safe. It contains login details.
 
 ---
 
-## 1. At a glance
+## 1. Open the app
 
-| What | Where it runs | Notes |
-|---|---|---|
-| Front end (Next.js 15, static export `out/`) | **Cloudflare Pages** | Never in a container. Never served by Nginx. |
-| `app` container: one Spring Boot 3.4 app | Google Cloud e2-micro | Java 21 JRE, heap 256 MB, virtual threads |
-| `nginx` container: API reverse proxy | Google Cloud e2-micro | HTTPS (TLS), gzip, CORS, rate limits. API only. |
-| Database and sign-in | **Supabase** (hosted) | Not a container. The only database. |
+ArkaTasks is your online cleaning schedule. Use it on a phone or computer — no install needed.
 
-**Containers on the VM: exactly 2.** There is no Kafka, RabbitMQ, Eureka, Zipkin, Redis or local Postgres on this branch.
+| What | Details |
+|------|---------|
+| **Website address** | https://dclean-arkatasks.pages.dev |
+| **App name** | ArkaTasks |
+| **Company** | DClean |
+| **Best browsers** | Chrome, Safari, or Edge |
 
-```
-Browser ──(static files)──> Cloudflare Pages
-   │
-   ├──(owner app data, admin JWT)──────────────> Supabase (RLS: admins only)
-   │
-   └──(employee API, JWT)──> Nginx :443 ──> app :8080 ──(same JWT)──> Supabase
-```
+- Open the website address above on your phone or laptop.
+- On a phone: open the browser menu → **Add to Home Screen** for a quick icon.
 
-## 2. The two containers
+---
 
-### `app` (Spring Boot 3.4, one JAR)
-The three old services (login-service, clean-event-service, owner-notifier) are merged into
-one app (a modular monolith in `ArkaTask-employee-notification/app`).
+## 2. Sign in (once per device)
 
-| Endpoint | What it does |
-|---|---|
-| `POST /api/login` | Employee start screen: name, today's and tomorrow's apartments, company WhatsApp |
-| `POST /api/cleans` | "I have cleaned this place": checks the apartment is theirs that day, stores it in the outbox |
-| `GET /api/notifications/latest` | Latest relayed clean taps (admins only) |
-| `GET /actuator/health` | Health check (no JWT; nothing else from Actuator is exposed) |
+| Item | Value |
+|------|--------|
+| **Username** | `admin` (or whatever was set — see Supabase below) |
+| **Password** | `admin` (or whatever was set — see Supabase below) |
 
-- **Outbox instead of Kafka and RabbitMQ:** each tap becomes a `PENDING` row in the Supabase table
-  `clean_outbox`. A scheduled job in the app polls it every 15 seconds, notifies the owner side
-  (in-app feed and log; owners can also read `clean_outbox`), and marks the row `RELAYED`.
-  Repeated taps are ignored.
-- Runtime: `-Xmx256m`, Serial GC, C1 compiler only, `spring.threads.virtual.enabled=true`.
-  Container limit 448 MB, read-only filesystem, non-root user.
+- You only need to sign in once on each phone or computer. The app remembers you.
+- On a shared computer, tap **Sign out** in the menu when you finish.
+- When you open **Settings**, the app asks for the password again every time.
+- On the login screen you can tap **Change username** / **Change password** (needs the current password). Changes are saved to Supabase.
 
-### `nginx` (nginx:stable-alpine)
-- Terminates HTTPS on 443 and redirects 80 to 443. gzip on.
-- Proxies only `/api/login`, `/api/cleans`, `/api/notifications/latest` and `/actuator/health` to `app:8080`.
-  Everything else answers 404.
-- Adds CORS for the Cloudflare Pages origin (`CORS_ALLOW_ORIGIN`) and rate-limits per IP.
-- It does **not** serve the front end.
+**If the client forgets the login (developer):**
 
-## 3. Platform and cost rules: Google Cloud e2-micro, free tier only
+1. Open [supabase.com](https://supabase.com) → your project.
+2. **Table Editor** → table **`app_login`**.
+3. Open the row `id = main` — columns **`username`** and **`password`** are stored in plain text so you can unlock the app.
 
-**Free tier only. Never exceed the free tier limits. Zero billing.**
+---
 
-| Free tier limit | How this branch stays inside it |
-|---|---|
-| 1 non-preemptible **e2-micro** per month (1 shared vCPU, 1 GB RAM) | One VM only, `e2-micro`, never preemptible |
-| Regions **us-west1, us-central1 or us-east1** only | Terraform refuses any other region |
-| **30 GB standard** persistent disk | One 30 GB `pd-standard` boot disk; logs capped (journald 100 MB, Docker 2×5 MB per container) |
-| **1 GB/month outbound** traffic (North America; not China or Australia) | API answers are small JSON, gzip on. The front end is on Cloudflare, not the VM. Image pulls are inbound (free). |
-| External IP on the free VM is not charged | Ephemeral IP; no static IP, no load balancer |
+## 3. First-day checklist (do this once)
 
-Also on the VM: **1 GB swap** (swappiness 10), Docker with small logs.
+1. **Step 1** — Open the website and sign in with **admin** / **admin**.
+2. **Step 2** — Go to **Settings → Cloud sync** and confirm it says connected (your developer may already have set this up).
+3. **Step 3** — Activate email backup once (see section 5 below).
+4. **Step 4** — Use **Calendar** for daily work. Use **Apply default** only when you want to load your saved default schedule.
 
-Not used, because they cost money or are not needed: load balancers, static IPs, snapshots,
-extra disks, Cloud NAT and Secret Manager. On the free tier, secrets live in GitHub Secrets only.
+---
 
-**Set a budget alert** of 1 USD in Google Cloud Billing, so any charge is noticed at once.
+## 4. Keep phone and laptop in sync (Cloud)
 
-## 4. Deployment plan
+Cloud sync means your places, employees, and jobs stay the same on every device. This uses a free online account called **Supabase** (you do not need to use it every day).
 
-1. **Supabase:** create the project. Then run the **"Supabase setup (Google sign-in)"** workflow (Actions tab, Run workflow). It:
-   - runs `supabase/schema.sql`
-   - stores the relay token hash
-   - turns on Google sign-in and turns off anonymous, email and phone sign-ins
-   - checks that JWTs are signed with RS256/ES256
-2. **Google Cloud (once, by hand):** `cd ArkaTask-employee-notification/terraform-gcp`.
-   Copy `terraform.tfvars.example` to `terraform.tfvars` and run `terraform init && terraform apply`.
-   Put the output IP in the `VM_HOST` secret. You can also create the same VM in the console.
-3. **API address:** point a DNS name (for example `api.example.com`) at the VM. The cleanest setup is a Cloudflare-proxied record with SSL mode **Full (strict)** and a free **Cloudflare Origin certificate** in `TLS_CERT_PEM`/`TLS_KEY_PEM`.
-   Without these secrets, the VM makes a self-signed certificate. That works behind Cloudflare SSL mode **Full**.
-4. **Cloudflare Pages:** build command `npm run build`, output folder `out`. Set these environment variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `NEXT_PUBLIC_API_BASE_URL` (`https://api.example.com`).
-5. **Push to `light`.** `.github/workflows/deploy-lite.yml` then:
-   1. Checks the secrets (fails fast on empty or `pending`)
-   2. Runs `mvn verify` and the front-end build
-   3. Pushes the app image to GHCR
-   4. Copies the bundle to the VM and writes `.env` (chmod 600)
-   5. Runs `docker compose up --wait` and the health checks
+| Item | Write here / notes |
+|------|--------------------|
+| **Website** | https://supabase.com |
+| **Project name** | ________________________________ |
+| **Project URL** | ________________________________ |
+| **Public API key** | ________________________________ |
+| **Login** | Email & password of the Supabase account owner |
 
-## 5. Front-end hosting
+**If Cloud sync is not connected yet (one-time setup):**
 
-The front end is a static export (`output: "export"`) built to `out/` and hosted on **Cloudflare Pages**.
-Nginx only proxies API calls. The owner app reads and writes Supabase directly, with the owner's own JWT.
-Employees go through the Spring Boot API.
+1. Open supabase.com and sign in to your project.
+2. Go to **Project Settings → API**.
+3. Copy **Project URL** and the **anon public** key into the table above.
+4. In ArkaTasks: **Settings → Cloud sync** → paste both → **Save & connect**.
+5. Repeat on every phone/laptop that should share the same data.
 
-## 6. Google sign-in (Supabase Auth, Google provider)
+> You can ask your developer to fill this section and connect the first device for you.
 
-Setup:
-1. In Google Cloud console, open APIs & Services, then Credentials. Create an **OAuth client ID** (type: Web application).
-   - Authorized redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback`
-   - Put the client ID and secret in GitHub Secrets as `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`.
-2. Run the **Supabase setup** workflow. It enables the Google provider and sets the site URL and redirect URL to the Cloudflare Pages address.
-3. The schema seeds the **two admin Gmails**:
-   - `okithaservices@gmail.com`
-   - `lahiruvid@gmail.com`
+---
 
-   Both get admin access to the whole system. They cannot be demoted or removed from the app.
+## 5. Daily full backup (reliable)
 
-Rules:
-- **No passwords are stored.** The old `app_login` table is dropped, and phone-only login is removed.
-- **Login order:** Google verifies the user first. Then `public.my_access()` checks the Supabase allowlist (`access_allowlist`). Anyone not on the list is signed out and refused.
-- Only Google sign-ins count. An email/password or anonymous user with an admin's address gets nothing.
-- **Domain restriction is optional:** set `app_private.settings.allowed_email_domain`. The admins are exempt, and the allowlist is always checked.
+The **full** dataset is saved once per day into Supabase (not limited by email size).
 
-## 7. Login flows
+| Item | Details |
+|------|---------|
+| **Full backup table** | Supabase → Table Editor → **`app_full_backups`** |
+| **Live working data** | Supabase → **`app_state`** (row `main` → `payload`) |
+| **How often** | About once per day when the app is opened |
+| **Save / restore now** | Settings → Backup & recover → **Full cloud backups** |
 
-Both login types use Google.
+**Worst case (data recovery):**
 
-**Owner (admin) login**
-1. Tap **Owner sign-in with Google** and pick the Google account.
-2. Supabase returns a session (JWT), and the app calls `my_access()`. The result is `admin`, so the owner app opens.
-3. Every Supabase read and write carries the JWT. RLS lets only admins touch `app_state`, backups, history and the allowlist.
+1. Settings → **Full cloud backups** → **Restore** (puts data back on the device and into live `app_state`), or **Download** the JSON file.
+2. Or in Supabase: open a row in **`app_full_backups`**, copy **`payload`**, paste into **`app_state`** → **`payload`** for `id = main`, then open the app and sync.
 
-**Employee login**
-1. The owner adds the employee in **Employees** with a **Gmail** (the sign-in key) and a phone (display and WhatsApp only). Saving adds the Gmail to the allowlist. Archiving removes it.
-2. The employee taps **Employee sign-in with Google**. `my_access()` returns `employee`.
-3. The front end calls `POST /api/login` with the JWT. The app verifies it and asks Supabase for that employee's tiles, for today and tomorrow (Europe/Rome).
-4. Tapping a tile does two things:
-   - Calls `POST /api/cleans`, which marks the place clean in the outbox.
-   - Opens WhatsApp with "I have cleaned this place: …" to the company WhatsApp number (Settings), so the employee can send photos.
+**Optional email notice** to dcleanmilanoitalia@gmail.com may be summary-only if data is large — do not rely on email alone for full recovery.
 
-## 8. JWT: checked on every API call
+**Advanced restore** (On this device / Cloud history) is password-locked in Settings — use only if needed. Prefer **Full cloud backups** for normal recovery.
 
-- After Google sign-in, Supabase issues a JWT. The front end sends it as `Authorization: Bearer <jwt>` on every API call.
-- The app's `JwtFilter` runs **before any controller** on `/api/*` and checks:
-  - the signature against the project's JWKS (`/auth/v1/.well-known/jwks.json`); only **RS256 or ES256**, and the algorithm must match the key
-  - `exp` (required) and `nbf`
-  - `iss` = `https://<ref>.supabase.co/auth/v1`, `aud` = `authenticated` and `role` = `authenticated`
+### Device folder / phone storage (`DCleanArkaTasks`)
 
-  HS256 and `alg=none` are always refused. Without a valid token the answer is 401.
-- The app then calls Supabase **with the same JWT**, so Supabase applies the allowlist too.
-  The server never holds the service_role key. Only the URL and the public anon key are on the VM.
-- The outbox relay has no user, so it uses `OUTBOX_RELAY_TOKEN`. Supabase stores only its SHA-256.
+Browsers cannot create a Desktop folder by themselves. One-time setup on a laptop:
 
-## 9. Load
+1. Create a folder on the **Desktop** named **`DCleanArkaTasks`**.
+2. Open the app in **Chrome or Edge** → Settings → **Device folder backup** → **Link Desktop folder** → select that folder.
+3. After that, each day the app is opened, a full JSON file (`dclean-full-backup-YYYY-MM-DD.json`) is written into that folder.
 
-About 20 staff across 50+ departments; light use. The data is text only, a few kilobytes
-(one JSON document in `app_state`, plus one small row per clean tap). The e2-micro is plenty.
+On **phones**, there is no Desktop folder API — the daily full copy downloads into the phone’s **Downloads / Files** storage instead. You can also tap **Save backup now** in Settings.
 
-## 10. Key result
+---
 
-Daily schedule setup went from **about 3 hours to about 30 minutes**.
+## 6. Where your data is kept (all free)
 
-## 11. Secrets (GitHub → Settings → Secrets and variables → Actions)
+You do not need to manage these storage places day to day. This is only so you know nothing is “lost” in one place.
 
-Names only, never values. All values are stored in GitHub Secrets. GitHub Actions writes the
-VM's `.env` over SSH (`chmod 600`, owned by the deploy user). Docker Compose loads it
-(`env_file: .env`), and Spring Boot reads the values as environment variables.
+| Copy | Where it lives |
+|------|----------------|
+| **Working copy** | On each phone/computer (in the browser) |
+| **Device snapshots** | Saved on that same device for quick restore |
+| **Laptop Desktop folder** | **`DCleanArkaTasks`** (after one-time link in Settings) |
+| **Phone file storage** | Downloads / Files (daily JSON download) |
+| **Shared live copy** | Cloud (Supabase) **`app_state`** — shared across devices |
+| **Full daily copies** | Cloud **`app_full_backups`** — disaster recovery |
+| **Cloud history** | Older sync uploads you can restore from |
+| **Email notice** | Gmail (optional; may be summary only) |
 
-| Secret | Used by | What |
-|---|---|---|
-| `SSH_PRIVATE_KEY` | deploy | Private key of the VM's deploy user |
-| `VM_HOST` | deploy | VM external IP or host name |
-| `VM_USER` | deploy | Linux user on the VM (default `deploy`) |
-| `GH_TOKEN` | deploy | GitHub token with `read:packages`, to pull the app image on the VM |
-| `SUPABASE_URL` | deploy, setup | `https://<ref>.supabase.co` |
-| `SUPABASE_ANON_KEY` | deploy | Public anon (or `sb_publishable_`) key. Never service_role. |
-| `OUTBOX_RELAY_TOKEN` | deploy, setup | Random 32+ characters (`openssl rand -hex 32`) |
-| `GOOGLE_OAUTH_CLIENT_ID` | setup | Google OAuth client ID |
-| `GOOGLE_OAUTH_CLIENT_SECRET` | setup | Google OAuth client secret |
-| `SUPABASE_ACCESS_TOKEN` | setup | Supabase personal access token (Management API). Never on the VM. |
-| `VM_SSH_KNOWN_HOSTS` | deploy (optional) | Pins the VM host key |
-| `TLS_CERT_PEM`, `TLS_KEY_PEM` | deploy (optional) | Cloudflare Origin certificate and key |
+**To restore:** Settings → **Backup & recover** → choose a device snapshot, cloud history, or **Import JSON**.
 
-GitHub **variable** (not secret): `CORS_ALLOW_ORIGIN`, the Cloudflare Pages URL
-(e.g. `https://dclean-arkatasks.pages.dev`).
+---
 
-Cloudflare Pages **environment variables** (public, baked into the static files):
-`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE_URL`.
+## 7. Website hosting (for updates — usually developer)
 
-Rules:
-- `.env` is in `.gitignore`. Only `.env.example` (names, empty values) is committed.
-- No secret is hard-coded in source code.
-- No cloud secrets manager on this free-tier branch.
-- The Supabase service_role key never goes on the VM or in the front end. The app refuses to start with one.
-- There are no database passwords and no JWT signing keys on this branch. Supabase signs the JWTs, and the app only reads the public JWKS.
+The app website is hosted on **Cloudflare Pages** (free). You only need this if you publish a new version of the site.
 
-## 12. Repository layout
+| Item | Details |
+|------|---------|
+| **Dashboard** | https://dash.cloudflare.com |
+| **Where to look** | Workers & Pages → **Pages** |
+| **Project name** | dclean-arkatasks *(or as named in your account)* |
+| **Login** | Cloudflare account email & password that owns the site |
 
-```
-src/, public/, package.json        Next.js 15 front end (static export -> Cloudflare Pages)
-supabase/schema.sql                 Tables, RLS, allowlist, functions (same on every branch)
-ArkaTask-employee-notification/
-  app/                              The Spring Boot app (Dockerfile, pom.xml, tests)
-  nginx/default.conf.template       API-only reverse proxy
-  docker-compose.yml                The two containers
-  .env.example                      Names of the values written to .env on the VM
-  deploy/                           VM bootstrap and deploy scripts
-  terraform-gcp/                    Optional one-time VM creation (free tier guarded)
-.github/workflows/deploy-lite.yml   Test, build, deploy on push to `light`
-.github/workflows/supabase-setup.yml  Manual Supabase and Google sign-in setup
-demo-lite.html                      Visual walkthrough (open from disk)
-```
+> Updates are published by uploading the app’s `out` folder to that Pages project. Ask your developer for help with this.
 
-## 13. Local development
+---
 
-```bash
-npm ci && npm run dev                         # front end (needs .env.local, see .env.example)
-cd ArkaTask-employee-notification/app && mvn verify   # app tests (Java 21)
-```
+## 8. Important reminders
+
+- This app is for the owner / office. Free plans cover normal daily use.
+- If you clear browser data on a phone or PC, that device’s local copy is removed. You can restore from Cloud, email, or **Backup & recover**.
+- Do not post this sheet online or share it widely — it contains access details.
+
+---
+
+*Document date: 17 July 2026 · Prepared for DClean (client handoff)*
+
+*Word file: `ArkaTask-Client-Access-Guide.docx` (print as 2 pages, A4).*
+
+## Light Branch Instructions
+
+[REDACTED]  - GitHub repo aceess.
+# ArkaTasks: branch instructions
+
+Repository: https://github.com/lahiruvid/ArkaTask-notification
+This file gives instructions only. No code changes were made when it was written.
+
+---
+
+# LITE BRANCH
+
+## L1. Scope
+- Work ONLY on the `light` branch.
+- The Lite-only changes in this section (L1 to L7) apply ONLY to the `light` branch. Do not copy them to the `AWS` or `Oracle` branches.
+- The ALL BRANCHES section below applies to every branch, including Lite (front end, demo page, README, secrets, login and JWT).
+
+## L2. What the app is
+- ArkaTasks runs a cleaning service: about 20 staff across 50+ departments.
+- Key result: daily schedule setup went from about 3 hours to about 30 minutes.
+- The employee dashboard shows tiles for today's and tomorrow's cleaning places.
+- Pressing a tile:
+  1. Marks the place clean in the database (through the Spring Boot backend).
+  2. Opens WhatsApp with an automated "I have cleaned this place" message, so the employee can send photos to the owner.
+- The owner side talks to Supabase directly. The employee side goes through the Spring Boot backend.
+- Light use only. The data is text only, a few kilobytes.
+
+## L3. Exactly TWO containers
+The Lite branch runs EXACTLY TWO containers. No more, no fewer.
+1. **App container:** one Spring Boot 3.4 application on the JVM (Java 21 JRE). This is ONE single Spring Boot app instance (a modular monolith in one JAR), not several services.
+2. **Nginx container:** ONLY reverse-proxies API requests to the app container. It also does TLS (HTTPS) termination and gzip. It does NOT serve the front-end files.
+- The front end (static Next.js 15 files) is ALWAYS hosted on Cloudflare Pages (the cloud). It is NOT a container and NOT served by Nginx.
+- Supabase is hosted by Supabase. It is NOT a container.
+
+## L4. Turning the old services into one app
+- Merge the three Java services (login-service, clean-event-service, owner-notifier) into the ONE Spring Boot app in the app container.
+- Use Supabase as the only database. Remove the local Postgres.
+- Replace Kafka and RabbitMQ with a transactional outbox table in Supabase that the app polls on a schedule. Do not use Redis.
+- Remove Eureka and Zipkin.
+- No Kafka, RabbitMQ, Eureka, Zipkin or Redis anywhere on the Lite branch.
+
+## L5. Memory and runtime settings
+- Spring Boot heap: 256 MB (`-Xmx256m`).
+- Add 1 GB of swap on the VM.
+- Turn on virtual threads: `spring.threads.virtual.enabled=true`.
+
+## L6. Deployment: Google Cloud e2-micro, free tier only
+- One Google Cloud e2-micro VM (1 vCPU, shared; 1 GB RAM), 30 GB standard disk, in us-west1, us-central1 or us-east1 (US regions only).
+- FREE TIER ONLY. Never exceed the free tier limits. Zero billing.
+- Remember the free tier includes only 1 GB/month of outbound traffic.
+
+## L7. Login and security (Supabase Auth with Google sign-in)
+- BOTH login types use Google sign-in (Supabase Auth, Google provider):
+  1. Owner (user) login.
+  2. Employee login.
+- Seed two admin emails in Supabase:
+  - okithaservices@gmail.com
+  - lahiruvid@gmail.com
+- Add-employee form: add a Gmail field next to the phone field.
+  - The email is the login key.
+  - The phone number is only for display and WhatsApp.
+  - The employee's email is added to a Supabase allowlist.
+- Login order: Google verifies the user first, then the app checks the allowlist. Anyone not on the list is refused.
+- A domain restriction is optional. The Supabase allowlist is always checked.
+- No passwords are stored.
+- Remove the phone-only login completely.
+- JWT: after Google sign-in, every API call to the Spring Boot app carries the JWT, and the app checks it before doing anything (same rule as X0).
+
+---
+
+# AWS BRANCH
+
+## A1. Scope
+- Work on the `AWS` branch only for this section. Do not change the `light` branch here.
+
+## A2. Containers: EXACTLY the same as the Oracle branch
+- The AWS branch must run exactly the same containers as the Oracle branch.
+- The ONLY difference is the platform: AWS instead of Oracle Cloud.
+- The Oracle branch's containers (8 in total):
+  1. kafka
+  2. rabbitmq
+  3. zipkin
+  4. eureka
+  5. login-service
+  6. clean-event-service
+  7. owner-notifier
+  8. nginx (HTTPS)
+- No local Postgres container. Supabase is the database (hosted, not a container).
+- The front end (static Next.js 15 files) is hosted on Cloudflare Pages, not in any container.
+- Nginx ONLY reverse-proxies API requests to the Spring Boot services (with HTTPS). It does NOT serve front-end files.
+- Nginx sends each API path to the right Spring Boot service (login-service, clean-event-service or owner-notifier). Copy the routing rules from the Oracle branch's Nginx config.
+- Eureka is service discovery: the Spring Boot services register with Eureka so they can find each other by name. Nginx does not need Eureka.
+- Before building, check this list against the Oracle branch's docker-compose.yml and match it exactly.
+
+## A3. Google SSO sign-in on the AWS branch (the same rule applies to every branch; see X0)
+- Sign-in uses Google SSO through Supabase Auth (Google provider).
+- There are TWO login types, and BOTH use Google SSO:
+  1. Employee login.
+  2. User (owner) login.
+- Two admin Gmail accounts are set up in Supabase:
+  - okithaservices@gmail.com
+  - lahiruvid@gmail.com
+- Anyone who logs in with either of those two emails gets admin access to the whole system.
+- Employees must be on the Supabase allowlist. Anyone not on the list is refused.
+
+## A4. JWT authentication
+- JWT-based authentication must be in place.
+- After Google SSO, every API request carries a JWT, and the backend checks it before doing anything.
+
+## A5. Code quality
+- Fully optimize the code on the AWS branch: fix any issues, bugs or inefficiencies you can see, but keep the multi-container setup.
+
+---
+
+# ALL BRANCHES (Lite, AWS and Oracle)
+
+## X0. Deployment model and login (every branch)
+- Front end: the Next.js 15 front end is compiled (static export). The output folder `out` is deployed to Cloudflare Pages. The front end NEVER runs in a container and is NEVER served by Nginx.
+- Back end: ONLY the back end runs in containers: the Spring Boot services and, on AWS and Oracle, the notification pipeline (Kafka, RabbitMQ and the rest).
+  - Lite: Google Cloud e2-micro.
+  - AWS: AWS.
+  - Oracle: Oracle Cloud.
+- Nginx, on every branch, is ONLY the API reverse proxy (with HTTPS).
+- Google SSO sign-in (Supabase Auth, Google provider) on every branch, for BOTH employee and owner logins.
+- The two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com) get admin access on every branch.
+- JWT is checked on every API call on every branch.
+
+## X1. Keep every requirement above
+- AWS containers match Oracle exactly (only the platform differs).
+- Google SSO on all three branches, for BOTH employee and owner logins.
+- The two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com) get admin access.
+- JWT checked on every API call.
+
+## X2. Front-end optimization
+- Fully optimize the Next.js 15 front-end code on every branch.
+- Fix any issues, bugs or inefficiencies you find.
+- Keep it a static front end.
+- The front end is ALWAYS hosted on Cloudflare Pages on every branch (Lite, AWS, Oracle).
+- On every branch, Nginx ONLY reverse-proxies API requests to Spring Boot. It never serves front-end files.
+
+## X3. One demo HTML page per branch
+After development, each branch (Lite, AWS, Oracle) must produce ONE standalone HTML page.
+- The user must be able to open it directly from his computer in a browser (double-click the file; no server, no internet needed).
+- It must be visual and easy to follow (diagrams, boxes and arrows, step by step), not just text.
+- Each page must clearly show:
+  1. Every deployment phase, in order.
+  2. The architecture at each level.
+  3. How many containers run, and what each container does.
+  4. Where the front end lives (Cloudflare Pages for the static files).
+  5. How a request flows: the browser loads the front end from Cloudflare Pages, then the front end calls the API: browser -> Nginx -> Spring Boot -> Supabase.
+  6. How Google SSO login and the JWT check work.
+- Suggested names: `demo-lite.html`, `demo-aws.html`, `demo-oracle.html`.
+
+### X3.1 Make the demo pages visually rich
+- Use animations, diagrams and images so the full workflow is super clear for human developers.
+- Show the deployment phases step by step (for example, an animated timeline or stepper).
+- Show the container architecture as a diagram, with one labelled box per container.
+- Animate the request flow:
+  1. The browser loads the static front end from Cloudflare Pages.
+  2. The front end sends API calls to Nginx.
+  3. Nginx passes them to Spring Boot.
+  4. Spring Boot reads and writes data in Supabase.
+- Add visual callouts (labels, notes, highlights) at each important step.
+- Because the page must open from the computer with no internet, put all images, styles and scripts inside the one HTML file (inline SVG, inline CSS and JavaScript, base64 images). Do not load anything from the web.
+
+## X4. One README.md per branch
+Each branch (Lite, AWS, Oracle) must include a README.md written for BOTH AI models and humans to read.
+It must contain everything about that branch:
+1. How many containers run.
+2. What each container is and what it does.
+3. The deployment platform and plan, with its cost rules (Lite: Google Cloud e2-micro, free tier only, never exceed the free tier limits).
+4. Front-end hosting: Cloudflare Pages (Nginx only proxies API calls).
+5. Google SSO setup in Supabase, including the two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com).
+6. The employee login flow and the owner login flow (both Google SSO).
+7. How JWT is used (checked on every API call).
+8. The load: about 20 staff across 50+ departments.
+9. The key result: daily schedule setup cut from about 3 hours to about 30 minutes.
+10. Every secret key name the team must add to GitHub Secrets for that branch (names only, never the values). See X5.
+- Write it in clear, plain English, with headings and short lists, so a person or a model can read it quickly.
+
+## X5. Secrets (all branches)
+- All secret values are stored in GitHub Secrets: Supabase keys, the Google OAuth client ID and secret, the GitHub token, database passwords and JWT signing keys.
+- GitHub Actions passes them during deploy and writes a locked-down `.env` file on the VM over SSH (`chmod 600`, owned by the deploy user).
+- Docker Compose loads that `.env` file (`env_file: .env`).
+- Spring Boot 3.4 reads the values as environment variables natively, for example `${SUPABASE_URL}` in `application.yml`. No extra code is needed.
+- Do NOT hardcode any secrets in source code.
+- Do NOT commit the `.env` file to the repository. Add `.env` to `.gitignore`. Commit only a `.env.example` with key names and empty values.
+- Do NOT use a cloud secrets manager on the free-tier Lite branch. Use AWS Secrets Manager or SSM Parameter Store only for paid setups.
+- The Supabase service role key never goes on the VM or in the front end. Only the Supabase URL and the public anon key go there.
+- The README.md for each branch must list every secret key name the team needs to add to GitHub Secrets.
