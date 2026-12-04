@@ -16,7 +16,7 @@ import {
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { logout } from "@/lib/auth";
+import { signOut as endGoogleSession } from "@/lib/auth";
 import { getSettings, SYNC_EVENT } from "@/lib/store";
 
 const navItems = [
@@ -73,8 +73,8 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
 
 function useSignOut() {
   const router = useRouter();
-  return () => {
-    logout();
+  return async () => {
+    await endGoogleSession();
     router.replace("/");
     window.location.reload();
   };

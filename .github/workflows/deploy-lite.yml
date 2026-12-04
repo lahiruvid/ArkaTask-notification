@@ -1,0 +1,219 @@
+# ArkaTasks Lite: push to `light` -> test -> build the app image -> GHCR -> SSH to the
+# Google Cloud e2-micro VM -> write a locked-down .env -> docker compose up (2 containers).
+# The front end is NOT deployed here: Cloudflare Pages builds `out/` from this branch.
+#
+# GitHub Secrets (names only; see README.md "Secrets"):
+#   SSH_PRIVATE_KEY  VM_HOST  VM_USER  GH_TOKEN
+#   SUPABASE_URL  SUPABASE_ANON_KEY  OUTBOX_RELAY_TOKEN
+#   optional: VM_SSH_KNOWN_HOSTS  TLS_CERT_PEM  TLS_KEY_PEM
+# GitHub Variables: CORS_ALLOW_ORIGIN (the Cloudflare Pages URL)
+name: Deploy Lite (Google Cloud e2-micro)
+
+on:
+  push:
+    branches: [light]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-lite
+  cancel-in-progress: false
+
+env:
+  APP_DIR: ArkaTask-employee-notification
+  IMAGE_NAME: arkatasks-lite-app
+
+jobs:
+  verify:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: App tests (mvn verify)
+        working-directory: ${{ env.APP_DIR }}/app
+        run: mvn -B -ntp verify
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Front end lint and static build
+        env:
+          NEXT_PUBLIC_API_BASE_URL: https://api.example.invalid
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+          test -f out/index.html
+
+      - name: Compose file and scripts
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          rm .env
+          test "$(docker compose config --services | wc -l)" -eq 2
+          shellcheck deploy/*.sh
+
+  secrets:
+    name: Check secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Required secrets are set (not empty, not "pending")
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          OUTBOX_RELAY_TOKEN: ${{ secrets.OUTBOX_RELAY_TOKEN }}
+        run: |
+          missing=0
+          for name in SSH_PRIVATE_KEY VM_HOST VM_USER GH_TOKEN SUPABASE_URL SUPABASE_ANON_KEY OUTBOX_RELAY_TOKEN; do
+            value="${!name}"
+            trimmed="$(printf '%s' "$value" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+            if [ -z "$trimmed" ] || [ "$trimmed" = "pending" ]; then
+              echo "::error::GitHub secret $name is missing or still 'pending'."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          [[ "$VM_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::VM_USER is not a valid Linux user name."; exit 1; }
+          [[ "$VM_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::VM_HOST must be an IP address or host name."; exit 1; }
+          [[ "$OUTBOX_RELAY_TOKEN" =~ ^[A-Za-z0-9_-]{32,}$ ]] || { echo "::error::OUTBOX_RELAY_TOKEN must be 32+ characters of A-Z a-z 0-9 _ -"; exit 1; }
+          python3 "$APP_DIR/deploy/check-supabase-keys.py"
+          [ -n "$SUPABASE_ANON_KEY" ] || { echo "::error::SUPABASE_ANON_KEY is required."; exit 1; }
+          printf '%s\n' "$SSH_PRIVATE_KEY" | ssh-keygen -y -f /dev/stdin >/dev/null \
+            || { echo "::error::SSH_PRIVATE_KEY is not a valid private key."; exit 1; }
+          curl -fsS -o /dev/null -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user \
+            || { echo "::error::GH_TOKEN was refused by the GitHub API."; exit 1; }
+
+  image:
+    name: Build and push the app image
+    needs: [verify, secrets]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.APP_DIR }}/app
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.name.outputs.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to the VM
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "$VM_SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$VM_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            checking=yes
+          else
+            echo "::warning::VM_SSH_KNOWN_HOSTS is not set; trusting the VM host key on first use."
+            checking=accept-new
+          fi
+          cat > ~/.ssh/config <<CONFIG
+          Host vm
+            HostName $VM_HOST
+            User ${{ secrets.VM_USER }}
+            IdentityFile ~/.ssh/id_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking $checking
+            ServerAliveInterval 15
+            ConnectTimeout 20
+          CONFIG
+
+      - name: Prepare the VM (swap, Docker; idempotent)
+        run: |
+          scp -q "$APP_DIR/deploy/vm-bootstrap.sh" vm:/tmp/arkatasks-bootstrap.sh
+          ssh vm 'sudo bash /tmp/arkatasks-bootstrap.sh "$(id -un)" && rm -f /tmp/arkatasks-bootstrap.sh'
+
+      - name: Copy the bundle and write .env (chmod 600)
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          OUTBOX_RELAY_TOKEN: ${{ secrets.OUTBOX_RELAY_TOKEN }}
+          CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+          TLS_CERT_PEM: ${{ secrets.TLS_CERT_PEM }}
+          TLS_KEY_PEM: ${{ secrets.TLS_KEY_PEM }}
+        run: |
+          tar -C "$APP_DIR" -czf - docker-compose.yml nginx deploy/vm-deploy.sh \
+            | ssh vm 'tar -C /opt/arkatasks -xzf -'
+          umask 077
+          {
+            echo "IMAGE=$IMAGE"
+            echo "SUPABASE_URL=${SUPABASE_URL%/}"
+            echo "SUPABASE_ANON_KEY=$(printf '%s' "$SUPABASE_ANON_KEY" | tr -d '[:space:]')"
+            echo "OUTBOX_RELAY_TOKEN=$OUTBOX_RELAY_TOKEN"
+            echo "CORS_ALLOW_ORIGIN=${CORS_ALLOW_ORIGIN:-*}"
+            echo "TLS_CERT_DIR=/opt/arkatasks/certs"
+          } > env.tmp
+          ssh vm 'umask 077 && cat > /opt/arkatasks/.env.new && mv /opt/arkatasks/.env.new /opt/arkatasks/.env && chmod 600 /opt/arkatasks/.env' < env.tmp
+          shred -u env.tmp
+          if [ -n "$TLS_CERT_PEM" ] && [ -n "$TLS_KEY_PEM" ]; then
+            printf '%s\n' "$TLS_CERT_PEM" | ssh vm 'umask 077 && cat > /opt/arkatasks/certs/tls.crt'
+            printf '%s\n' "$TLS_KEY_PEM" | ssh vm 'umask 077 && cat > /opt/arkatasks/certs/tls.key'
+          fi
+
+      - name: Pull and start the containers
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          # The owner name is expanded here on purpose (letters, digits and dashes only).
+          # shellcheck disable=SC2029
+          printf '%s\n' "$GH_TOKEN" | ssh vm \
+            "read -r GH_TOKEN && export GH_TOKEN GH_USER='${GITHUB_REPOSITORY_OWNER}' && bash /opt/arkatasks/deploy/vm-deploy.sh"
+
+      - name: Public check
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+        run: |
+          curl -fsS --max-time 10 "http://$VM_HOST/nginx-health"
+          curl -fsSk --max-time 10 "https://$VM_HOST/actuator/health"
+
+      - name: Remove the SSH key
+        if: always()
+        run: rm -rf ~/.ssh
