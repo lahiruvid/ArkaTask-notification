@@ -3,3 +3,12 @@
 *.tfstate
 *.tfstate.*
 .terraform.lock.hcl
+!terraform-aws/.terraform.lock.hcl
+backend.hcl
+tfplan
+*.tfplan
+.env
+certs/
+
+__pycache__/
+*.pyc

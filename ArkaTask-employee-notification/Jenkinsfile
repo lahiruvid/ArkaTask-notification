@@ -1,30 +1,91 @@
+// ArkaTasks deploy pipeline on the AWS EC2 t4g.large VM (Graviton, linux/arm64).
+// The GitHub workflow checks out the pushed commit in /opt/arkatasks, seeds this job from this
+// file (deploy/arkatasks-configure-jenkins.sh), and triggers it. Stages (same as the Oracle branch):
+// Checkout, Build/test, Docker build, Docker Hub login, Push, Deploy, Health check, Cleanup.
+// Docker Hub credentials come from JCasC (deploy/jenkins/jenkins.yaml); none are in git.
+
 pipeline {
   agent any
+  options {
+    timeout(time: 90, unit: 'MINUTES')
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+  }
   environment {
-    AWS_REGION = 'eu-west-3'
-    ECR_REGISTRY = '034115073932.dkr.ecr.eu-west-3.amazonaws.com'
-    ECR_REPO = 'arkatasks-employee-notification'
+    REPO_DIR = '/opt/arkatasks'
+    APP_DIR = '/opt/arkatasks/ArkaTask-employee-notification'
+    DOCKERHUB_USERNAME = credentials('dockerhub-username')
+    MAVEN_OPTS = '-Xmx512m'
   }
   stages {
-    stage('Build frontend') {
+    stage('Checkout') {
       steps {
-        sh 'bash deploy/build-frontend.sh'
+        sh '''
+          rm -rf "$WORKSPACE/src"
+          mkdir -p "$WORKSPACE/src"
+          git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" archive --format=tar HEAD | tar -x -C "$WORKSPACE/src"
+          git -c safe.directory="$REPO_DIR" -C "$REPO_DIR" rev-parse --short=12 HEAD > "$WORKSPACE/commit"
+        '''
+        script {
+          env.GIT_SHA = readFile("${env.WORKSPACE}/commit").trim()
+          env.BUILD_DIR = "${env.WORKSPACE}/src/ArkaTask-employee-notification"
+        }
+        echo "Commit ${env.GIT_SHA}"
       }
     }
-    stage('Build and push images') {
+    stage('Build/test (Maven)') {
       steps {
-        sh 'SKIP_FRONTEND=1 bash deploy/build-and-push.sh'
+        sh '''
+          for module in employee-service/eureka-server employee-service/login-service \
+                        employee-service/clean-event-service owner-notifier; do
+            echo "== mvn verify ${module}"
+            mvn -B -ntp -DargLine=-Xmx384m -f "$BUILD_DIR/${module}/pom.xml" verify
+          done
+        '''
       }
     }
-    stage('Compose up') {
+    stage('Docker build (linux/arm64)') {
       steps {
-        sh 'bash deploy/compose-up.sh'
+        sh 'PLATFORM=linux/arm64 bash "$BUILD_DIR/deploy/build-arm.sh"'
       }
     }
-    stage('E2E') {
+    stage('Docker Hub login') {
       steps {
-        sh 'E2E_BASE_URL=http://127.0.0.1:8880 E2E_ZIPKIN_URL=http://127.0.0.1:9411 python3 e2e/test_stack.py'
+        withCredentials([string(credentialsId: 'dockerhub-token', variable: 'DOCKERHUB_TOKEN')]) {
+          sh 'printf "%s" "$DOCKERHUB_TOKEN" | docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin'
+        }
       }
+    }
+    stage('Push') {
+      steps {
+        sh 'bash "$BUILD_DIR/deploy/push-images.sh"'
+      }
+    }
+    stage('Deploy') {
+      steps {
+        sh 'bash "$APP_DIR/deploy/compose-up.sh"'
+      }
+    }
+    stage('Health check') {
+      steps {
+        sh 'bash "$APP_DIR/deploy/health-check.sh"'
+      }
+    }
+    stage('Cleanup') {
+      steps {
+        sh '''
+          docker image prune -f
+          docker builder prune -f --filter until=168h
+        '''
+      }
+    }
+  }
+  post {
+    always {
+      sh 'docker logout docker.io >/dev/null 2>&1 || true'
+    }
+    failure {
+      sh 'cd "$APP_DIR" && docker compose -f docker-compose.yml -f docker-compose.registry.yml ps --all || true'
     }
   }
 }

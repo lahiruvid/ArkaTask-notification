@@ -1,0 +1,97 @@
+# One-off, manual: prepares Supabase for Google sign-in. Same file on every branch.
+#   1. runs supabase/schema.sql (allowlist with the two admin Gmails, admin-only RLS, outbox)
+#   2. stores the SHA-256 of OUTBOX_RELAY_TOKEN (never the token) in app_private.settings
+#   3. turns on the Google provider and turns off anonymous, email and phone sign-ins
+#   4. sets the site URL and redirect URL to the Cloudflare Pages address
+#   5. checks the project signs JWTs with an asymmetric key (RS256/ES256)
+# Secrets: SUPABASE_ACCESS_TOKEN (Supabase personal access token, used here only, never on
+# a VM), SUPABASE_URL, GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, OUTBOX_RELAY_TOKEN.
+# Variable: CORS_ALLOW_ORIGIN (the Cloudflare Pages URL, e.g. https://dclean-arkatasks.pages.dev).
+name: Supabase setup (Google sign-in)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_schema:
+        description: Run supabase/schema.sql (safe to re-run)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+      OUTBOX_RELAY_TOKEN: ${{ secrets.OUTBOX_RELAY_TOKEN }}
+      SITE_URL: ${{ vars.CORS_ALLOW_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check inputs
+        run: |
+          for name in SUPABASE_ACCESS_TOKEN SUPABASE_URL GOOGLE_OAUTH_CLIENT_ID GOOGLE_OAUTH_CLIENT_SECRET OUTBOX_RELAY_TOKEN SITE_URL; do
+            value="$(printf '%s' "${!name}" | tr -d '[:space:]')"
+            if [ -z "$value" ] || [ "$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')" = "pending" ]; then
+              echo "::error::$name is missing or still 'pending'."
+              exit 1
+            fi
+          done
+          [[ "$SUPABASE_URL" =~ ^https://([a-z0-9]{20})\.supabase\.co/?$ ]] || { echo "::error::SUPABASE_URL must be https://<ref>.supabase.co"; exit 1; }
+          echo "REF=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+          [[ "$OUTBOX_RELAY_TOKEN" =~ ^[A-Za-z0-9_-]{32,}$ ]] || { echo "::error::OUTBOX_RELAY_TOKEN must be 32+ characters of A-Z a-z 0-9 _ -"; exit 1; }
+          [[ "$SITE_URL" =~ ^https://[^/]+$ ]] || { echo "::error::CORS_ALLOW_ORIGIN must be like https://dclean-arkatasks.pages.dev (no path)"; exit 1; }
+
+      - name: Run schema.sql
+        if: inputs.run_schema
+        run: |
+          jq -Rs '{query: .}' supabase/schema.sql > query.json
+          curl -fsS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
+            --data @query.json -o /dev/null
+          rm query.json
+          echo "schema.sql applied"
+
+      - name: Store the relay token hash
+        run: |
+          hash="$(printf '%s' "$OUTBOX_RELAY_TOKEN" | sha256sum | cut -d' ' -f1)"
+          jq -n --arg h "$hash" '{query: ("UPDATE app_private.settings SET outbox_relay_token_sha256 = '"'"'" + $h + "'"'"', updated_at = NOW() WHERE id = 1")}' > query.json
+          curl -fsS -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
+            --data @query.json -o /dev/null
+          rm query.json
+          echo "relay token hash stored"
+
+      - name: Google provider on; anonymous, email and phone sign-in off
+        run: |
+          jq -n \
+            --arg id "$GOOGLE_OAUTH_CLIENT_ID" --arg secret "$GOOGLE_OAUTH_CLIENT_SECRET" \
+            --arg site "$SITE_URL" \
+            '{external_google_enabled: true,
+              external_google_client_id: $id,
+              external_google_secret: $secret,
+              external_anonymous_users_enabled: false,
+              external_email_enabled: false,
+              external_phone_enabled: false,
+              site_url: $site,
+              uri_allow_list: ($site + "/**")}' > auth.json
+          curl -fsS -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
+            --data @auth.json -o /dev/null
+          shred -u auth.json
+          echo "Google sign-in configured. Google Cloud console redirect URI: https://$REF.supabase.co/auth/v1/callback"
+
+      - name: Asymmetric JWT signing key in use
+        run: |
+          keys="$(curl -fsS "https://$REF.supabase.co/auth/v1/.well-known/jwks.json" | jq '[.keys[] | select(.kty == "RSA" or .kty == "EC")] | length')"
+          if [ "$keys" -lt 1 ]; then
+            echo "::error::No RSA/EC signing key in the JWKS. In Supabase: Project Settings -> JWT Keys -> create and rotate to an ECC (P-256) or RSA key. The backend refuses HS256 tokens."
+            exit 1
+          fi
+          echo "$keys asymmetric signing key(s) published"

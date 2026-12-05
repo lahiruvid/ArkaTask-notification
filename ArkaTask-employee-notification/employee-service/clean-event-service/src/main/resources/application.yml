@@ -1,58 +1,63 @@
 server:
   port: 8082
+  shutdown: graceful
+  error:
+    include-message: never
+    include-stacktrace: never
 spring:
   application:
     name: clean-event-service
-  datasource:
-    url: ${SUPABASE_DB_URL:jdbc:postgresql://db:5432/arkatasks}
-    username: ${SUPABASE_DB_USER:arkatasks}
-    password: ${SUPABASE_DB_PASSWORD:arkatasks}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:kafka:9092}
+    producer:
+      properties:
+        # Fail a tap in seconds, not minutes, when Kafka is down.
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
+    consumer:
+      group-id: clean-event-outbox
+      auto-offset-reset: earliest
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
   rabbitmq:
     host: ${RABBIT_HOST:rabbitmq}
     port: 5672
+    # CleanOutbox waits for the broker's confirm before it marks a row RELAYED.
+    publisher-confirm-type: simple
+    template:
+      observation-enabled: true
 app:
   timezone: ${APP_TIMEZONE:Europe/Rome}
-  owner-notifier-url: ${OWNER_NOTIFIER_URL:http://owner-notifier:8083}
+  outbox:
+    # Random 32+ characters (GitHub Secret). Supabase stores only its SHA-256.
+    relay-token: ${OUTBOX_RELAY_TOKEN:}
+    batch-size: 20
+    relay-interval-ms: 5000
+    relay-initial-delay-ms: 15000
 supabase:
-  # Project URL, e.g. https://<project-ref>.supabase.co . JWKS URL and issuer are derived from it.
+  # From GitHub Secrets -> .env on the VM: the project URL and the PUBLIC anon key only.
   url: ${SUPABASE_URL:}
-  jwks-url: ${SUPABASE_JWKS_URL:}
-  issuer: ${SUPABASE_JWT_ISSUER:}
-  audience: ${SUPABASE_JWT_AUDIENCE:authenticated}
-  allowed-algs: ${SUPABASE_JWT_ALGS:RS256,ES256}
-  clock-skew-seconds: 30
-  jwks-min-refresh-seconds: 60
-  jwks-startup-attempts: 3
-  jwks-retry-seconds: 30
-  keys-file: ${SUPABASE_KEYS_FILE:/var/lib/arkatasks/supabase-keys.json}
+  anon-key: ${SUPABASE_ANON_KEY:}
 eureka:
   client:
     service-url:
-      defaultZone: http://eureka:8761/eureka/
-    register-with-eureka: true
-    fetch-registry: true
+      defaultZone: ${EUREKA_URL:http://eureka:8761/eureka/}
+  instance:
+    prefer-ip-address: true
 management:
   endpoints:
     web:
-      base-path: /actuator
       exposure:
-        include: health,metrics,info
+        include: health
   endpoint:
     health:
-      show-details: always
-  health:
-    group:
-      readiness:
-        include: db,diskSpace
-resilience4j:
-  retry:
-    instances:
-      interService:
-        max-attempts: 5
-        wait-duration: 100ms
-        enable-exponential-backoff: true
-        exponential-backoff-multiplier: 2
-        retry-exceptions:
-          - org.springframework.web.client.RestClientException
+      show-details: never
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_ENDPOINT:http://zipkin:9411/api/v2/spans}

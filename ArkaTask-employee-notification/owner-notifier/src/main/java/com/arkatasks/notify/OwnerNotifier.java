@@ -4,60 +4,64 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.amqp.core.Queue;
-import org.springframework.amqp.rabbit.annotation.RabbitListener;
-import org.springframework.context.annotation.Bean;
-import org.springframework.stereotype.Component;
 
-@Component
+/**
+ * Turns each relayed clean tap from RabbitMQ into an owner notice. Keeps the latest notices in
+ * memory (a few kilobytes), newest first, without duplicates. Plain Java so it is tested alone.
+ */
 public class OwnerNotifier {
-  static final String QUEUE = "owner-notifications";
+  /** One notice for the owner. whatsappUrl opens a chat with the employee (may be empty). */
+  public record Notice(String key, String apartmentName, String employeeName, String date, String time,
+      String message, String whatsappUrl) {}
+
   private static final Logger log = LoggerFactory.getLogger(OwnerNotifier.class);
+
   private final ObjectMapper json;
-  private final LoginLookupClient loginLookup;
-  private volatile Map<String, String> latest = Map.of();
+  private final int capacity;
+  private final Deque<Notice> notices = new ArrayDeque<>();
 
-  public OwnerNotifier(ObjectMapper json, LoginLookupClient loginLookup) {
+  public OwnerNotifier(ObjectMapper json, int capacity) {
     this.json = json;
-    this.loginLookup = loginLookup;
+    this.capacity = capacity;
   }
 
-  @Bean
-  Queue ownerNotifications() {
-    return new Queue(QUEUE, true);
-  }
-
-  @RabbitListener(queues = QUEUE)
-  public void onClean(String body) throws Exception {
+  /** @return false for a repeat of a notice already kept (relay redelivery) */
+  public boolean onClean(String body) throws Exception {
     JsonNode event = json.readTree(body);
-    String lookedUp = loginLookup.phoneFor(event.path("employeeId").asText(""));
-    String phone = digits(lookedUp.isEmpty() ? event.path("employeePhone").asText("") : lookedUp);
-    String apartment = event.path("apartmentName").asText("");
-    String date = event.path("date").asText("");
-    String time = event.path("time").asText("");
-    String text = "Cleaned: " + apartment + " on " + date + " at " + time;
-    String url = phone.isEmpty()
-        ? ""
-        : "https://wa.me/" + phone + "?text=" + URLEncoder.encode(text, StandardCharsets.UTF_8);
-    Map<String, String> notice = new LinkedHashMap<>();
-    notice.put("employeePhone", phone);
-    notice.put("apartmentName", apartment);
-    notice.put("date", date);
-    notice.put("time", time);
-    notice.put("whatsappUrl", url);
-    latest = notice;
-    log.info("WhatsApp click-to-chat for {}: {}", phone, url);
+    String apartment = text(event, "apartmentName", text(event, "apartmentId", "an apartment"));
+    String employee = text(event, "employeeName", "An employee");
+    String date = text(event, "date", "");
+    String time = text(event, "time", "");
+    String key = text(event, "apartmentId", "") + "|" + date + "|" + text(event, "employeeId", "");
+    String message = employee + " cleaned " + apartment + (date.isEmpty() ? "" : " on " + date)
+        + (time.isEmpty() ? "" : " at " + time) + ".";
+    String phone = text(event, "employeePhone", "").replaceAll("\\D", "");
+    String url = phone.length() < 8 ? ""
+        : "https://wa.me/" + phone + "?text=" + URLEncoder.encode("Thanks for cleaning " + apartment, StandardCharsets.UTF_8);
+    Notice notice = new Notice(key, apartment, employee, date, time, message, url);
+    synchronized (notices) {
+      if (notices.stream().anyMatch(n -> n.key().equals(key))) return false;
+      notices.addFirst(notice);
+      while (notices.size() > capacity) notices.removeLast();
+    }
+    log.info("Owner notification: {}", message);
+    return true;
   }
 
-  public Map<String, String> latest() {
-    return latest;
+  public List<Notice> latest() {
+    synchronized (notices) {
+      return new ArrayList<>(notices);
+    }
   }
 
-  private static String digits(String value) {
-    return value == null ? "" : value.replaceAll("\\D", "");
+  private static String text(JsonNode node, String field, String fallback) {
+    String value = node.path(field).asText("").trim();
+    return value.isEmpty() ? fallback : value;
   }
 }

@@ -1,10 +1,6 @@
 import { SettingsClient } from "@/components/settings/settings-client";
-import { SettingsLock } from "@/components/auth/settings-lock";
 
+// Settings are admin-only: AuthGate shows the owner app only to admins on the allowlist.
 export default function SettingsPage() {
-  return (
-    <SettingsLock>
-      <SettingsClient />
-    </SettingsLock>
-  );
+  return <SettingsClient />;
 }
