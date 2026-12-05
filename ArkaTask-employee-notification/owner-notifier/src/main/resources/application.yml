@@ -1,6 +1,9 @@
 server:
   port: 8083
   shutdown: graceful
+  error:
+    include-message: never
+    include-stacktrace: never
 spring:
   application:
     name: owner-notifier
@@ -17,8 +20,10 @@ spring:
           max-attempts: 3
           initial-interval: 1s
           multiplier: 2
-app:
-  login-service-url: ${LOGIN_SERVICE_URL:http://login-service:8081}
+supabase:
+  # From GitHub Secrets -> .env: the project URL and the PUBLIC anon key only.
+  url: ${SUPABASE_URL:}
+  anon-key: ${SUPABASE_ANON_KEY:}
 eureka:
   client:
     service-url:
@@ -29,7 +34,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health
   endpoint:
     health:
       show-details: never
@@ -39,13 +44,3 @@ management:
   zipkin:
     tracing:
       endpoint: ${ZIPKIN_ENDPOINT:http://zipkin:9411/api/v2/spans}
-resilience4j:
-  retry:
-    instances:
-      interService:
-        max-attempts: 3
-        wait-duration: 200ms
-        enable-exponential-backoff: true
-        exponential-backoff-multiplier: 2
-        retry-exceptions:
-          - org.springframework.web.client.RestClientException

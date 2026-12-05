@@ -2,11 +2,19 @@
 # Supabase is the database and the web UI is on Cloudflare, so neither runs here.
 # Only Nginx is public (80/443). Service ports are bound to 127.0.0.1 for health checks and E2E.
 # Memory limits add up to about 3.6 GB. Jenkins (about 1 GB), Docker builds, and Ubuntu use the
-# rest of the 12 GB, and bootstrap adds 2 GB of swap.
+# rest of the 12 GB, and bootstrap adds 4 GB of swap.
+#
+# Secrets: GitHub Actions writes .env on the VM (chmod 600) and the Java services load it
+# with env_file. Only SUPABASE_URL, SUPABASE_ANON_KEY (public) and OUTBOX_RELAY_TOKEN are in
+# it; the Supabase service_role key never reaches the VM.
 #
 # On the VM, images come from Docker Hub (docker-compose.registry.yml). Locally:
 #   docker compose up -d --build
 name: arkatasks
+
+x-env-file: &env-file
+  - path: .env
+    required: false
 
 x-logging: &logging
   driver: json-file
@@ -101,15 +109,11 @@ services:
     restart: unless-stopped
     mem_limit: 512m
     logging: *logging
+    # SUPABASE_URL and SUPABASE_ANON_KEY (public). Every /api call needs a Google-sign-in JWT.
+    env_file: *env-file
     environment:
-      # Public values only. SUPABASE_URL pins the project; both may stay empty, in which case the
-      # first verified employee login saves them in the supabase-runtime volume.
-      SUPABASE_URL: ${SUPABASE_URL:-}
-      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Rome}
       JAVA_TOOL_OPTIONS: -Xms64m -Xmx256m -XX:MaxMetaspaceSize=128m -XX:+ExitOnOutOfMemoryError
-    volumes:
-      - supabase-runtime:/var/lib/arkatasks
     depends_on:
       eureka:
         condition: service_healthy
@@ -124,13 +128,11 @@ services:
     restart: unless-stopped
     mem_limit: 576m
     logging: *logging
+    # SUPABASE_URL, SUPABASE_ANON_KEY and OUTBOX_RELAY_TOKEN (outbox functions in Supabase).
+    env_file: *env-file
     environment:
-      SUPABASE_URL: ${SUPABASE_URL:-}
-      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Rome}
       JAVA_TOOL_OPTIONS: -Xms64m -Xmx288m -XX:MaxMetaspaceSize=128m -XX:+ExitOnOutOfMemoryError
-    volumes:
-      - supabase-runtime:/var/lib/arkatasks
     depends_on:
       kafka:
         condition: service_healthy
@@ -149,6 +151,8 @@ services:
     restart: unless-stopped
     mem_limit: 448m
     logging: *logging
+    # SUPABASE_URL and SUPABASE_ANON_KEY: GET /api/notifications/latest is for admins only.
+    env_file: *env-file
     environment:
       JAVA_TOOL_OPTIONS: -Xms64m -Xmx224m -XX:MaxMetaspaceSize=128m -XX:+ExitOnOutOfMemoryError
     depends_on:
@@ -182,6 +186,8 @@ services:
         condition: service_healthy
       clean-event-service:
         condition: service_healthy
+      owner-notifier:
+        condition: service_healthy
     ports:
       - "80:80"
       - "443:443"
@@ -194,5 +200,3 @@ services:
 volumes:
   kafka-data:
   rabbitmq-data:
-  # supabase-keys.json (URL + anon key) and employee-sessions.json, shared by login and clean-event.
-  supabase-runtime:

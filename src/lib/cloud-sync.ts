@@ -818,12 +818,6 @@ export async function connectAndSync(): Promise<{
     await saveLocalBackup(payload, "after-connect-replace");
     lastPushedFingerprint = dataFingerprint(payload);
     lastPushedProjectUrl = currentProjectUrl();
-    try {
-      const { pullCredentialsFromCloud } = await import("@/lib/auth");
-      await pullCredentialsFromCloud();
-    } catch {
-      /* optional */
-    }
     await bootstrapCloudSync();
     const next = readStoreSnapshot();
     setStatus("synced");
@@ -863,12 +857,6 @@ export async function connectAndSync(): Promise<{
   await clearAllLocalBackups(localContent ? preConnect : undefined);
   lastPushedFingerprint = "";
   lastPushedProjectUrl = currentProjectUrl();
-  try {
-    const { pullCredentialsFromCloud } = await import("@/lib/auth");
-    await pullCredentialsFromCloud();
-  } catch {
-    /* optional */
-  }
   await bootstrapCloudSync();
   setStatus("synced");
   return {
@@ -974,14 +962,6 @@ export async function bootstrapCloudSync() {
   bootstrapped = true;
 
   await pullFromCloud();
-
-  // Prefer cloud login row; only seed app_login if cloud has none (never overwrite)
-  try {
-    const { pullCredentialsFromCloud } = await import("@/lib/auth");
-    await pullCredentialsFromCloud();
-  } catch {
-    /* optional */
-  }
 
   window.addEventListener("dclean-local-write", () => {
     const local = readStoreSnapshot();

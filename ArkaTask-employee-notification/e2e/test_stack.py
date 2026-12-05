@@ -37,7 +37,7 @@ def wait_for_login():
         if health_status == 200 and b"UP" in health_body:
             return
         try:
-            status, _, _ = request("POST", BASE + "/api/login", {"phone": "0"}, timeout=5)
+            status, _, _ = request("POST", BASE + "/api/login", timeout=5)
         except Exception as exc:
             print("login ready attempt %s: /api/login %s" % (attempt, exc), flush=True)
             time.sleep(5)
@@ -64,10 +64,11 @@ def request(method, url, body=None, headers=None, timeout=20):
         return err.code, dict(err.headers), err.read()
 
 
-def app_error(status, raw):
-    """True when the answer came from a Spring service (JSON error), not from Nginx."""
+def refused_by_app(status, raw):
+    """True when a Spring service refused the call for want of a valid JWT (JSON error).
+    401 = no or bad token; 503 = the Supabase signing keys are not loaded yet."""
     try:
-        return status in (400, 401, 429, 503) and "error" in json.loads(raw)
+        return status in (401, 503) and "error" in json.loads(raw)
     except ValueError:
         return False
 
@@ -82,14 +83,21 @@ class StackTests(unittest.TestCase):
         self.assertEqual(status, 200, raw[:300])
         self.assertIn(b"UP", raw)
 
-    def test_02_login_endpoint_is_proxied(self):
-        # No token: login-service answers 401, or 503 before any Supabase project is known.
-        status, _, raw = request("POST", BASE + "/api/login", {"phone": "0"})
-        self.assertTrue(app_error(status, raw), "%s %s" % (status, raw[:300]))
+    def test_02_every_api_needs_a_jwt(self):
+        # No token: each service's JWT filter answers before any handler runs.
+        for method, path, body in (
+            ("POST", "/api/login", None),
+            ("POST", "/api/cleans", {"apartmentId": "a", "date": "2026-01-01"}),
+            ("GET", "/api/notifications/latest", None),
+        ):
+            status, _, raw = request(method, BASE + path, body)
+            self.assertTrue(refused_by_app(status, raw), "%s %s -> %s %s" % (method, path, status, raw[:300]))
 
-    def test_03_clean_endpoint_is_proxied(self):
-        status, _, raw = request("POST", BASE + "/api/cleans", {"apartmentId": "a", "date": "2026-01-01"})
-        self.assertTrue(app_error(status, raw), "%s %s" % (status, raw[:300]))
+    def test_03_a_forged_jwt_is_refused(self):
+        forged = "eyJhbGciOiJub25lIn0.eyJyb2xlIjoiYXV0aGVudGljYXRlZCIsInN1YiI6IngifQ."
+        status, _, raw = request("POST", BASE + "/api/cleans", {"apartmentId": "a", "date": "2026-01-01"},
+                                 headers={"Authorization": "Bearer " + forged})
+        self.assertTrue(refused_by_app(status, raw), "%s %s" % (status, raw[:300]))
 
     def test_04_cors_preflight(self):
         status, headers, _ = request("OPTIONS", BASE + "/api/cleans", headers={
@@ -102,7 +110,7 @@ class StackTests(unittest.TestCase):
         self.assertIn("Authorization", headers.get("Access-Control-Allow-Headers", ""))
 
     def test_05_internal_endpoints_are_not_public(self):
-        for path in ("/api/notifications/latest", "/api/employees/e1", "/actuator/metrics", "/api/employee-logins"):
+        for path in ("/api/employees/e1", "/actuator/metrics", "/actuator/env", "/api/employee-logins", "/"):
             status, _, _ = request("GET", BASE + path)
             self.assertEqual(status, 404, path)
 

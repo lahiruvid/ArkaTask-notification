@@ -1,13 +1,13 @@
 # ArkaTasks on Oracle Cloud (Always Free)
 
-This folder is the `deploy-oci` branch's infrastructure. Terraform creates one Ampere A1 VM in a public subnet. Jenkins on that VM builds, pushes, and runs the application.
+This folder is the `Oracle` branch's infrastructure (overview: the root `README.md`). Terraform creates one Ampere A1 VM in a public subnet. Jenkins on that VM builds, pushes, and runs the application.
 
 No tenancy OCID, user OCID, API key, token, or password belongs in git.
 
 ## Deploy flow
 
 ```
-push to deploy-oci
+push to Oracle
   -> GitHub Actions  .github/workflows/deploy-oci.yml
        secrets  fail fast if a secret is missing or still "pending"; GH_TOKEN reads the commit via the GitHub API
        verify   Maven tests (4 services), frontend lint + build, compose/shellcheck, terraform validate
@@ -41,18 +41,21 @@ The workflow stops in its first job when any required secret is empty or equals 
 | `OCI_COMPARTMENT_OCID` | Compartment for the VCN and instance. |
 | `OCI_SSH_CIDR` | Who may open port 22, such as `203.0.113.10/32`. GitHub-hosted runners use changing addresses, so a narrow CIDR blocks the workflow; see Risks. |
 | `TF_STATE_BUCKET`, `TF_STATE_NAMESPACE` | State bucket and Object Storage namespace (one-time setup below). |
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co`. |
+| `SUPABASE_ANON_KEY` | The public anon (or `sb_publishable_`) key. A `service_role` or `sb_secret_` key fails the workflow, and the services refuse to start with one. |
+| `OUTBOX_RELAY_TOKEN` | Random 32+ characters (`openssl rand -hex 32`). The outbox functions in Supabase check it; Supabase stores only its SHA-256. |
+
+Used only by the manual **Supabase setup** workflow (never on the VM): `SUPABASE_ACCESS_TOKEN`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`.
 
 Optional:
 
 | Secret | Value |
 | --- | --- |
-| `SUPABASE_URL` | `https://<project-ref>.supabase.co`. Pins the backend to this project: no other project's tokens or keys are accepted. Recommended. |
-| `SUPABASE_ANON_KEY` | The public anon (or `sb_publishable_`) key. A `service_role` or `sb_secret_` key fails the workflow. |
 | `OCI_AVAILABILITY_DOMAIN_INDEX` | `0`, `1`, or `2` if the first availability domain has no A1 capacity. |
 
-Without `SUPABASE_URL` the first verified employee login names the project and the backend keeps it after restarts. Setting the secret closes that first-login window.
+GitHub variable: `CORS_ALLOW_ORIGIN`, the Cloudflare Pages URL.
 
-On the VM, Docker Hub and Jenkins secrets live only in `/etc/arkatasks/jenkins-secrets/` (one file each, mode 600, owner `jenkins`). Jenkins Configuration as Code (`deploy/jenkins/jenkins.yaml`) reads them and creates the credentials `dockerhub-username` and `dockerhub-token`. `.env` holds public values only.
+On the VM, Docker Hub and Jenkins secrets live only in `/etc/arkatasks/jenkins-secrets/` (one file each, mode 600, owner `jenkins`). Jenkins Configuration as Code (`deploy/jenkins/jenkins.yaml`) reads them and creates the credentials `dockerhub-username` and `dockerhub-token`. `.env` (owner `jenkins`, mode 600) holds the Supabase URL, the public anon key, the outbox relay token and the CORS origin; never the service_role key.
 
 ## What Terraform creates
 
@@ -104,13 +107,17 @@ Nginx serves a self-signed certificate from `/etc/arkatasks/certs` until you rep
 1. Point a DNS name (for example `api.example.com`) at the reserved IP.
 2. Put a certificate and key for it in `/etc/arkatasks/certs/tls.crt` and `tls.key` on the VM (for example from certbot in standalone mode during a short Nginx stop). Deploys keep existing files.
 3. Build the frontend with `NEXT_PUBLIC_API_BASE_URL=https://api.example.com` in the Cloudflare Pages build settings.
-4. Optional: set `CORS_ALLOW_ORIGIN=https://<your-app>.pages.dev` in `/opt/arkatasks/ArkaTask-employee-notification/.env` to accept only your frontend. The default `*` is safe for this API because it uses bearer tokens, not cookies.
+4. Set the GitHub variable `CORS_ALLOW_ORIGIN=https://<your-app>.pages.dev`; the deploy writes it to `.env` so Nginx accepts only your front end. Without it the default is `*`, which is safe for this API because it uses bearer tokens, not cookies.
 
-## Supabase
+## Supabase and Google sign-in
 
-- Run `supabase/schema.sql` (repository root) in the SQL editor. It creates `clean_outbox` with RLS policies for the anon role.
-- Employee tokens must be signed with an asymmetric key: in Supabase, Project Settings > JWT signing keys, use an RS256 (or ES256) key. HS256 tokens are rejected.
-- Enable anonymous sign-ins (Authentication > Sign In / Providers). The employee page signs in anonymously and sends that token to the backend.
+Run the **Supabase setup (Google sign-in)** workflow once (Actions tab, Run workflow). It:
+- runs `supabase/schema.sql` (allowlist with the two admin Gmails, admin-only RLS, the outbox functions)
+- stores the SHA-256 of `OUTBOX_RELAY_TOKEN`
+- turns on the Google provider and turns off anonymous, email and phone sign-ins
+- checks that the project signs JWTs with RS256/ES256 (HS256 tokens are rejected)
+
+It needs these GitHub Secrets: `SUPABASE_ACCESS_TOKEN`, `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`, and the variable `CORS_ALLOW_ORIGIN`. See the root `README.md`.
 
 ## Jenkins in a browser
 
