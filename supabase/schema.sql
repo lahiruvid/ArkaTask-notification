@@ -1,4 +1,4 @@
-﻿-- =============================================================================
+-- =============================================================================
 -- ArkaTasks (DClean): Supabase schema. Same file on every branch.
 -- Run it in Supabase -> SQL Editor, or with the "Supabase setup" GitHub workflow.
 -- Safe to re-run.
