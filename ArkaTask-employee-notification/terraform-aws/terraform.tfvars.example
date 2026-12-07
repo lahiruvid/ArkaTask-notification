@@ -1,0 +1,6 @@
+region                = "us-east-1"
+os                    = "debian"
+deploy_user           = "deploy"
+deploy_ssh_public_key = "ssh-ed25519 AAAA... deploy@arkatasks"
+budget_alert_email    = ""
+monthly_budget_usd    = 16

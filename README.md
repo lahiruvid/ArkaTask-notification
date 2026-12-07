@@ -9,8 +9,8 @@ Offline walkthrough: [`demo-lite.html`](demo-lite.html).
 | Piece | Where | Role |
 |---|---|---|
 | Next.js 15 (`out/`) | Cloudflare Pages | Front end — never in a container |
-| `app` | GCP e2-micro | Spring Boot 3.4 · Java 21 · heap 256 MB |
-| `nginx` | GCP e2-micro | HTTPS API proxy only (no static files) |
+| `app` | AWS EC2 t3.micro | Spring Boot 3.4 · Java 21 · heap 256 MB |
+| `nginx` | AWS EC2 t3.micro | HTTPS API proxy only (no static files) |
 | Database / Auth | Supabase | Hosted — not a container |
 
 No Kafka, RabbitMQ, Eureka, Zipkin, Redis, or local Postgres.
@@ -32,8 +32,11 @@ Outbox relay every 15s replaces Kafka/RabbitMQ.
 
 ## Platform
 
-- **1× e2-micro**, free tier only (us-west1 / us-central1 / us-east1)
-- 30 GB pd-standard · 1 GB swap · no LB / static IP / paid secrets manager
+- **1× AWS EC2 t3.micro** (x86_64, 2 burstable vCPUs, 1 GB RAM) — never t4g / ARM: the image is `linux/amd64`
+- Debian 12 AMI (Ubuntu 24.04 optional) · 30 GB **gp3** · 1 GB swap · CPU credits `standard`
+- One security group: 80 + 443 (API) and 22 (SSH, key-only)
+- No load balancer, Elastic IP, NAT gateway or paid secrets manager
+- Budget: new AWS account, **USD 100 credit for 183 days** → stay under ~USD 16/month (see [Deployment: AWS](#deployment-aws-ec2-t3micro))
 - Push to `light` → `.github/workflows/deploy-lite.yml` (test → GHCR → SSH → compose)
 
 ## Auth
@@ -61,9 +64,56 @@ ArkaTask-employee-notification/
   app/                        Spring Boot monolith
   nginx/                      API proxy template
   docker-compose.yml          2 services
-  deploy/ · terraform-gcp/    VM bootstrap / one-shot create
+  deploy/ · terraform-aws/    VM bootstrap (EC2 user data) / one-shot create
 .github/workflows/            deploy-lite + supabase-setup
 ```
+
+## Deployment: AWS EC2 t3.micro
+
+Load: ~20 employees, at most ~300 API requests a day. One small VM is plenty.
+
+### Cost plan (USD 100 credit, 183 days)
+
+| Item | us-east-1 (default) | eu-central-1 (closer to Italy) |
+|---|---|---|
+| t3.micro, 730 h/month | ~7.6 | ~8.8 |
+| 30 GB gp3 | ~2.4 | ~2.9 |
+| 1 public IPv4, 730 h | ~3.7 | ~3.7 |
+| **Per month** | **~14** | **~15–16** |
+| **6 months** | **~82** | **~92** |
+
+Rules that keep it inside the credit:
+- Exactly one t3.micro. CPU credits are pinned to `standard` (the t3 default `unlimited` can bill extra CPU).
+- No Elastic IP, load balancer, NAT gateway, snapshots, CloudWatch agent or Secrets Manager.
+- Set `budget_alert_email` in `terraform.tfvars` → AWS Budgets emails you at 80 % (forecast) and 100 % of USD 16/month.
+- On the AWS Free plan the account closes when the credit runs out or after 6 months, whichever is first. Upgrade to the Paid plan before then if the app must keep running.
+- Prices change: check https://aws.amazon.com/ec2/pricing/ before `apply`.
+
+### What Terraform creates (`ArkaTask-employee-notification/terraform-aws/`)
+
+| GCP (before) | AWS (now) |
+|---|---|
+| `google` provider, `project_id` | `aws` provider, `region` |
+| `e2-micro` | `t3.micro` (x86_64 only) |
+| Debian 12 image | Debian 12 `amd64` AMI (or Ubuntu 24.04 `amd64`) |
+| 30 GB `pd-standard` | 30 GB `gp3`, encrypted |
+| two firewall rules | one security group (80, 443, 22) |
+| `ssh-keys` metadata | AWS key pair + `deploy` user in user data |
+| startup script → `vm-bootstrap.sh` | EC2 user data → `vm-bootstrap.sh` |
+
+VM name stays **`arkatasks-lite`** (the EC2 `Name` tag). It runs in the default VPC with a public IPv4 and IMDSv2 only; it has no IAM role because it never calls AWS APIs.
+
+### Steps (once, by hand)
+
+1. Install Terraform and the AWS CLI. Run `aws configure` (an IAM user or SSO profile with EC2 rights).
+2. Make the deploy key: `ssh-keygen -t ed25519 -f arkatasks_deploy -C deploy@arkatasks`. Private half → GitHub secret `SSH_PRIVATE_KEY`.
+3. `cd ArkaTask-employee-notification/terraform-aws && cp terraform.tfvars.example terraform.tfvars`, paste the **public** half into `deploy_ssh_public_key`, choose `region`.
+4. `terraform init && terraform apply`.
+5. Copy the output `vm_external_ip` into GitHub secret **`VM_HOST`**. Keep **`VM_USER = deploy`** (user data creates it, with the key and passwordless sudo).
+6. Point `api.<domain>` at that IP in Cloudflare DNS (proxied). Optional: Cloudflare Origin certificate in `TLS_CERT_PEM` / `TLS_KEY_PEM`.
+7. Push to `light` (or run **Deploy Lite** by hand). The workflow re-runs `vm-bootstrap.sh`, writes `.env`, and starts the two containers.
+
+The public IPv4 changes if the instance is **stopped and started** (a reboot keeps it). If it changes, update `VM_HOST` and the DNS record.
 
 ## Local
 
@@ -231,7 +281,6 @@ The app website is hosted on **Cloudflare Pages** (free). You only need this if 
 
 ## Light Branch Instructions
 
-[REDACTED]  - GitHub repo aceess.
 # ArkaTasks: branch instructions
 
 Repository: https://github.com/lahiruvid/ArkaTask-notification
@@ -275,10 +324,11 @@ The Lite branch runs EXACTLY TWO containers. No more, no fewer.
 - Add 1 GB of swap on the VM.
 - Turn on virtual threads: `spring.threads.virtual.enabled=true`.
 
-## L6. Deployment: Google Cloud e2-micro, free tier only
-- One Google Cloud e2-micro VM (1 vCPU, shared; 1 GB RAM), 30 GB standard disk, in us-west1, us-central1 or us-east1 (US regions only).
-- FREE TIER ONLY. Never exceed the free tier limits. Zero billing.
-- Remember the free tier includes only 1 GB/month of outbound traffic.
+## L6. Deployment: AWS EC2 t3.micro, inside the USD 100 credit
+- One AWS EC2 t3.micro VM (x86_64, 2 burstable vCPUs, 1 GB RAM), 30 GB gp3 disk, Debian 12 (or Ubuntu 24.04) amd64 AMI. Never t4g (ARM).
+- New AWS account: USD 100 credit for 183 days. Stay under about USD 16/month (about USD 14 in us-east-1).
+- CPU credits `standard`; no Elastic IP, load balancer, NAT gateway or paid secrets manager.
+- Terraform lives in `ArkaTask-employee-notification/terraform-aws/`; see "Deployment: AWS EC2 t3.micro" above.
 
 ## L7. Login and security (Supabase Auth with Google sign-in)
 - BOTH login types use Google sign-in (Supabase Auth, Google provider):
@@ -348,7 +398,7 @@ The Lite branch runs EXACTLY TWO containers. No more, no fewer.
 ## X0. Deployment model and login (every branch)
 - Front end: the Next.js 15 front end is compiled (static export). The output folder `out` is deployed to Cloudflare Pages. The front end NEVER runs in a container and is NEVER served by Nginx.
 - Back end: ONLY the back end runs in containers: the Spring Boot services and, on AWS and Oracle, the notification pipeline (Kafka, RabbitMQ and the rest).
-  - Lite: Google Cloud e2-micro.
+  - Lite: AWS EC2 t3.micro (one VM, 2 containers).
   - AWS: AWS.
   - Oracle: Oracle Cloud.
 - Nginx, on every branch, is ONLY the API reverse proxy (with HTTPS).
@@ -399,7 +449,7 @@ Each branch (Lite, AWS, Oracle) must include a README.md written for BOTH AI mod
 It must contain everything about that branch:
 1. How many containers run.
 2. What each container is and what it does.
-3. The deployment platform and plan, with its cost rules (Lite: Google Cloud e2-micro, free tier only, never exceed the free tier limits).
+3. The deployment platform and plan, with its cost rules (Lite: AWS EC2 t3.micro, stay inside the USD 100 / 183-day credit).
 4. Front-end hosting: Cloudflare Pages (Nginx only proxies API calls).
 5. Google SSO setup in Supabase, including the two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com).
 6. The employee login flow and the owner login flow (both Google SSO).
@@ -416,6 +466,6 @@ It must contain everything about that branch:
 - Spring Boot 3.4 reads the values as environment variables natively, for example `${SUPABASE_URL}` in `application.yml`. No extra code is needed.
 - Do NOT hardcode any secrets in source code.
 - Do NOT commit the `.env` file to the repository. Add `.env` to `.gitignore`. Commit only a `.env.example` with key names and empty values.
-- Do NOT use a cloud secrets manager on the free-tier Lite branch. Use AWS Secrets Manager or SSM Parameter Store only for paid setups.
+- Do NOT use a cloud secrets manager on the Lite branch (it would eat the credit). Use AWS Secrets Manager or SSM Parameter Store only for paid setups.
 - The Supabase service role key never goes on the VM or in the front end. Only the Supabase URL and the public anon key go there.
 - The README.md for each branch must list every secret key name the team needs to add to GitHub Secrets.

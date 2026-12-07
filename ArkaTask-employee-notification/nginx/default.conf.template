@@ -10,7 +10,7 @@ limit_req_status 429;
 
 server_tokens off;
 
-# Small JSON answers only, but gzip keeps the free tier's 1 GB/month egress for real use.
+# Small JSON answers only; gzip keeps the VM's outbound traffic (billed by AWS) small.
 gzip on;
 gzip_comp_level 5;
 gzip_min_length 256;

@@ -1,5 +1,0 @@
-project_id            = "your-gcp-project-id"
-region                = "us-central1"
-zone                  = "us-central1-a"
-deploy_user           = "deploy"
-deploy_ssh_public_key = "ssh-ed25519 AAAA... deploy@arkatasks"

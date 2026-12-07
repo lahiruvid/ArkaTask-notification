@@ -1,5 +1,5 @@
 # ArkaTasks Lite: push to `light` -> test -> build the app image -> GHCR -> SSH to the
-# Google Cloud e2-micro VM -> write a locked-down .env -> docker compose up (2 containers).
+# AWS EC2 t3.micro VM -> write a locked-down .env -> docker compose up (2 containers).
 # The front end is NOT deployed here: Cloudflare Pages builds `out/` from this branch.
 #
 # GitHub Secrets (names only; see README.md "Secrets"):
@@ -7,7 +7,9 @@
 #   SUPABASE_URL  SUPABASE_ANON_KEY  OUTBOX_RELAY_TOKEN
 #   optional: VM_SSH_KNOWN_HOSTS  TLS_CERT_PEM  TLS_KEY_PEM
 # GitHub Variables: CORS_ALLOW_ORIGIN (the Cloudflare Pages URL)
-name: Deploy Lite (Google Cloud e2-micro)
+# VM_HOST is the EC2 public IPv4 (terraform-aws output vm_external_ip). VM_USER is the
+# deploy user that the EC2 user data creates (default: deploy), with passwordless sudo.
+name: Deploy Lite (AWS EC2 t3.micro)
 
 on:
   push:
@@ -91,7 +93,7 @@ jobs:
           done
           [ "$missing" -eq 0 ] || exit 1
           [[ "$VM_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "::error::VM_USER is not a valid Linux user name."; exit 1; }
-          [[ "$VM_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::VM_HOST must be an IP address or host name."; exit 1; }
+          [[ "$VM_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::VM_HOST must be the EC2 public IP or a host name."; exit 1; }
           [[ "$OUTBOX_RELAY_TOKEN" =~ ^[A-Za-z0-9_-]{32,}$ ]] || { echo "::error::OUTBOX_RELAY_TOKEN must be 32+ characters of A-Z a-z 0-9 _ -"; exit 1; }
           python3 "$APP_DIR/deploy/check-supabase-keys.py"
           [ -n "$SUPABASE_ANON_KEY" ] || { echo "::error::SUPABASE_ANON_KEY is required."; exit 1; }
@@ -165,7 +167,7 @@ jobs:
             ConnectTimeout 20
           CONFIG
 
-      - name: Prepare the VM (swap, Docker; idempotent)
+      - name: Prepare the EC2 VM (swap, Docker; idempotent)
         run: |
           scp -q "$APP_DIR/deploy/vm-bootstrap.sh" vm:/tmp/arkatasks-bootstrap.sh
           ssh vm 'sudo bash /tmp/arkatasks-bootstrap.sh "$(id -un)" && rm -f /tmp/arkatasks-bootstrap.sh'

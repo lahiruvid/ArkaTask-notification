@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# One-time (and idempotent) setup of the Google Cloud e2-micro VM for ArkaTasks Lite.
-# Runs as root: from the Terraform startup script, or `sudo bash vm-bootstrap.sh <deploy-user>`
+# One-time (and idempotent) setup of the AWS EC2 t3.micro VM for ArkaTasks Lite.
+# Runs as root: from the Terraform EC2 user data (first boot), or `sudo bash vm-bootstrap.sh <deploy-user>`
 # from the deploy workflow. Debian 12 or Ubuntu 22.04+/24.04.
 #   - 1 GB swap (swappiness 10): the VM has only 1 GB of RAM
 #   - Docker Engine + Compose plugin from Docker's apt repository
-#   - small journald and Docker logs (30 GB standard disk, free tier)
+#   - small journald and Docker logs (30 GB gp3 disk)
 #   - /opt/arkatasks owned by the deploy user, certs folder mode 700
 set -euo pipefail
 

@@ -39,3 +39,6 @@ next-env.d.ts
 
 # local cloud credentials (never commit)
 /public/dclean-config.json
+
+# git bundles / local archives
+*.bundle

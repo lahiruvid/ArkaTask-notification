@@ -1,4 +1,4 @@
-# ArkaTasks Lite: EXACTLY two containers on one Google Cloud e2-micro (1 GB RAM, 1 shared vCPU).
+# ArkaTasks Lite: EXACTLY two containers on one AWS EC2 t3.micro (1 GB RAM, 2 burstable vCPUs, x86_64).
 #   app    one Spring Boot 3.4 app (Java 21 JRE, heap 256 MB, virtual threads)
 #   nginx  HTTPS reverse proxy for the API only (TLS termination + gzip)
 # The front end is on Cloudflare Pages and Supabase is hosted: neither runs here.
