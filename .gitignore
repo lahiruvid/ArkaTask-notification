@@ -42,3 +42,7 @@ next-env.d.ts
 
 # git bundles / local archives
 *.bundle
+
+# local SSH deploy keys (never commit)
+deploy_key
+deploy_key.pub
