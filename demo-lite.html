@@ -159,6 +159,28 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
 .iv-grid td,.iv-grid th{border-bottom:1px solid #e5e7eb;padding:5px 6px;text-align:left;vertical-align:top}
 .iv-grid th{font-size:11.5px;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
 .pitch{font-size:14.5px;line-height:1.6;border-left:4px solid #2563eb;background:#eff6ff;padding:10px 14px;border-radius:6px;margin:0}
+/* key chips: colour = who made the key */
+.kchip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px 2px 2px;font-size:12px;font-weight:600;background:#fff;border:1.5px solid var(--c);color:var(--ink);white-space:nowrap;line-height:1.5}
+.kchip b{background:var(--c);color:var(--ci);border-radius:999px;padding:0 7px;font-size:10.5px;letter-spacing:.02em}
+.kchip.new{animation:chipIn .7s ease both;box-shadow:0 0 0 4px rgba(234,88,12,.25)}
+.kchip.gone{opacity:.45;text-decoration:line-through;border-style:dashed}
+@keyframes chipIn{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:scale(1)}}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.legend-keys{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.wallets-wrap{margin-top:12px}
+.wallets-hd{font-weight:700;font-size:13.5px;margin-bottom:6px}
+.wallets{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.wallet{border:1.5px dashed var(--line);border-radius:10px;padding:8px 10px;background:#fff;transition:border-color .3s,box-shadow .3s}
+.wallet.hit{border:1.5px solid var(--blue);box-shadow:0 4px 14px rgba(37,99,235,.14)}
+.wallet h5{margin:0 0 6px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.remember{display:flex;gap:6px;flex-wrap:wrap;align-items:baseline;background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #f59e0b;border-radius:8px;padding:8px 12px;margin:0 0 10px;font-size:14px}
+.remember>span{font-weight:700;color:#92400e}
+.detail .chips{margin-top:4px}
+@media (max-width:760px){
+  #flowHost [data-r="svg"],#archView,#feSvg{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  #flowHost [data-r="svg"] svg,#archView svg{min-width:760px}
+  .detail{position:static}
+}
 @media print{nav.toc,.controls,.modal .close{display:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -222,7 +244,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
     <p>We began with what the branch actually ships: the two GitHub Actions files <span class="mono">deploy-lite.yml</span> and <span class="mono">supabase-setup.yml</span>, read against the folder tree so each path (frontend, Spring Boot app, Nginx, Terraform, Supabase schema) had a clear job.</p>
     <p>From there we sorted the one-time work from the repeatable work. Creating the VM is a <b>manual, one-time</b> Terraform step (first planned on a free Google Cloud e2-micro, now one AWS EC2 t3.micro). Running Supabase setup is also manual — you click the workflow — but it is <b>replayable</b>: you can run it again when schema or Auth settings need to be reapplied.</p>
     <p>That led to a small GitHub Actions puzzle: the UI listed four workflows while we only expected three branches. The answer was file-path dedup — Actions keys workflows by path, not by branch. <span class="mono">supabase-setup.yml</span> is shared, so light, AWS, and Oracle do not each get a separate Setup entry; together with the three deploy workflows you still see four names in the Actions tab.</p>
-    <p>With deploy shape clear, we walked the <b>owner login</b> end to end: the Cloudflare site sends the browser to Google; Google returns a short-lived one-time authorization code to the Supabase callback; Supabase swaps that code plus the client secret with Google; Google answers with an ID token (email and name) and an access token; Supabase mints its own session JWT and sends the browser home logged in. Only then does the frontend deliberately call <span class="mono">my_access</span> — not automatically — to check the allowlist and branch into owner (full dashboard) or employee (today and tomorrow tiles).</p>
+    <p>With deploy shape clear, we walked the <b>owner login</b> end to end: the Cloudflare site sends the browser to Google; Google returns a short-lived one-time authorization code to the Supabase callback; Supabase swaps that code plus the client secret with Google; Google answers with an ID token (email and name) and an access token; Supabase sends the browser home with <i>its own</i> one-time code, and the browser trades that code plus its secret PKCE <span class="mono">code_verifier</span> for the session JWT. Only then does the frontend deliberately call <span class="mono">my_access</span> — not automatically — to check the allowlist and branch into owner (full dashboard) or employee (today and tomorrow tiles).</p>
     <p>Looking at <span class="mono">src/lib/supabase.ts</span> showed where that session lives: browser <span class="mono">localStorage</span> under <span class="mono">arkatasks-auth</span>. That is convenient, and also an XSS risk if script ever runs on the page — so a later hardening step is HTTP-only cookie storage instead.</p>
     <p>We then separated signing from storage. Supabase signs session JWTs with an asymmetric key (RS-256 or ES-256): the private key never leaves Supabase; the public key is published at JWKS so Spring Boot can verify tokens without the secret. HS-256 is refused because one shared secret could be stolen and used to forge tokens.</p>
     <p>Finally we closed the loop on lasting sessions: the access JWT lasts about an hour by Supabase default (not set in this repo); the refresh token is an opaque string in the same storage; with <span class="mono">autoRefreshToken: true</span> the JS client refreshes near expiry automatically; Supabase checks the refresh token in its database; and whether refresh tokens rotate is a Supabase Auth server-side setting — not something the frontend implements.</p>
@@ -295,8 +317,9 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
 
 <section id="flows">
   <h2>6 · Flows, step by step</h2>
-  <p class="lead">Pick a flow. Press <b>Play</b> to watch it, or <b>Step</b> through it. Every step shows who talks to whom, what is on the wire, and why it matters. Click any line in the list to jump to it.</p>
+  <p class="lead">Pick a flow. Press <b>Play</b> to watch it, or <b>Step</b> through it. Every step shows who talks to whom, which <b>keys</b> ride on the message, what is on the wire, and why it matters. Click any line in the list to jump to it.</p>
   <div class="panel">
+    <div class="legend-keys" id="keyLegend" aria-label="Key colours"></div>
     <div class="tabs" id="flowTabs"></div>
     <div id="flowHost"></div>
   </div>
@@ -306,7 +329,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
   <h2>7 · How Google sign-in, the JWT check and the tokens work</h2>
   <p class="lead">Both owners and employees sign in with Google. The allowlist decides who gets in, and every API call carries a JWT that is checked before anything else runs.</p>
   <div class="panel">
-    <h3 style="margin-top:0">Every token, in one table</h3>
+    <h3 style="margin-top:0">Every key and token, in one table</h3><p class="note" style="margin-top:0">Numbers ①–⑦ match the <b>🎟️ Every token</b> flow above, in the order they appear during sign-in.</p>
     <div class="scroll-x"><table class="t" id="tokenTable"></table></div>
   </div>
   <div class="grid g2" style="margin-top:14px">
@@ -317,8 +340,9 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
         <tr><td>Header</td><td><span class="mono">Authorization: Bearer &lt;jwt&gt;</span>, else 401</td></tr>
         <tr><td>Signature</td><td>RS256 or ES256 against the project JWKS; algorithm must match the key. HS256 and <span class="mono">alg=none</span> are refused.</td></tr>
         <tr><td>Time</td><td><span class="mono">exp</span> required, <span class="mono">nbf</span> honoured, 30 s clock skew</td></tr>
-        <tr><td>Who issued it</td><td><span class="mono">iss = https://&lt;ref&gt;.supabase.co/auth/v1</span>, <span class="mono">aud = authenticated</span>, <span class="mono">role = authenticated</span></td></tr>
-        <tr><td>Allowed?</td><td>Supabase runs <span class="mono">my_access()</span> with the same JWT: only Google emails on the allowlist</td></tr>
+        <tr><td>Who issued it</td><td><span class="mono">iss = https://&lt;ref&gt;.supabase.co/auth/v1</span>, <span class="mono">aud = authenticated</span>, <span class="mono">role = authenticated</span>, <span class="mono">sub</span> not empty</td></tr>
+        <tr><td>Keys ready?</td><td>JWKS not loaded yet → <b>503</b> (not 401). Loaded at start, retried every 30 s, re-read every 12 h.</td></tr>
+        <tr><td>Allowed?</td><td>Supabase runs <span class="mono">my_access()</span> with the same JWT: only emails from a <b>Google</b> sign-in (<span class="mono">app_metadata.provider = google</span>) on the allowlist. An admin calling <span class="mono">/api/login</span> gets 403.</td></tr>
       </table>
     </div>
     <div class="panel">
@@ -332,7 +356,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
 
 <section id="secrets">
   <h2>8 · Secrets: names only</h2>
-  <p class="lead">Values live in GitHub Secrets. GitHub Actions writes a <span class="mono">.env</span> on the EC2 VM over SSH (<span class="mono">chmod 600</span>), and Docker Compose loads it (<span class="mono">env_file: .env</span>). The Supabase service_role key never goes on the VM or in the front end. The names did not change in the move to AWS; only the values of <span class="mono">VM_HOST</span> (and the SSH key) are new.</p>
+  <p class="lead">Values live in GitHub Secrets. GitHub Actions writes a <span class="mono">.env</span> on the EC2 VM over SSH (<span class="mono">chmod 600</span>), and Docker Compose loads it (<span class="mono">env_file: .env</span>). The Supabase service_role key never goes on the VM or in the front end. The names did not change in the move to AWS; only the values of <span class="mono">VM_HOST</span> (and the SSH key) are new. <span class="mono">CORS_ALLOW_ORIGIN</span> is a GitHub <b>variable</b>, and <span class="mono">GITHUB_TOKEN</span> is made by GitHub for each run. See the <b>🗝️ Where every key comes from</b> flow.</p>
   <div class="panel scroll-x"><table class="t" id="secretTable"></table></div>
 </section>
 
@@ -376,13 +400,13 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <li>Google makes a one-time code and sends the browser to the Supabase callback URL.</li>
       <li>Supabase backend swaps that code plus the client secret with Google to prove it's real.</li>
       <li>Google returns the ID token JWT with the user's email and name, and an access token.</li>
-      <li>Supabase creates its own session JWT and sends the browser back to your site, now logged in.</li>
+      <li>Supabase sends the browser back to your site with <b>its own</b> one-time code (<span class="mono">?code=</span>). The browser swaps that code plus its secret PKCE <span class="mono">code_verifier</span> at <span class="mono">/auth/v1/token?grant_type=pkce</span> and gets the session JWT. (Fixed: no token is ever in the URL — <span class="mono">flowType: "pkce"</span>.)</li>
       <li>Supabase reads the email from the ID token.</li>
     </ul>
     <h4>Tokens and Keys</h4>
     <ul>
       <li><b>What Google returns:</b> an ID token JWT (email, name) and an access token that acts as a visitor pass for Google APIs for that user.</li>
-      <li><b>Supabase vault:</b> holds the client secret. It never lives in the repo or in the browser.</li>
+      <li><b>Where the client secret lives:</b> Google Console → GitHub secret <span class="mono">GOOGLE_OAUTH_CLIENT_SECRET</span> → the Supabase setup workflow puts it in Supabase Auth's Google provider settings. It never lives in the repo or in the browser.</li>
       <li><b>Client ID vs client secret:</b> the client ID is the app's public name tag; the client secret is the private password.</li>
       <li>The client ID is the app's public name tag; the client secret is the app's private password and lives in Supabase's vault only.</li>
       <li>Google's access token is a visitor pass for that specific user's Google account — it represents what the user allowed the app to see (name, email, profile picture).</li>
@@ -434,7 +458,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <li>Google's page opens; the employee enters Gmail and password.</li>
       <li>The browser carries the one-time authorization code to the Supabase callback URL.</li>
       <li>Supabase swaps that code plus the client secret with Google and gets the ID token JWT and Google's access token.</li>
-      <li>Supabase creates a session JWT (RS-256 signed) plus an opaque refresh token; both land in <span class="mono">localStorage</span> under <span class="mono">arkatasks-auth</span>.</li>
+      <li>Supabase sends its own one-time code back to the site; the browser swaps it plus the PKCE verifier for a session JWT (RS-256 or ES-256 signed) plus an opaque refresh token; both land in <span class="mono">localStorage</span> under <span class="mono">arkatasks-auth</span>.</li>
       <li>The frontend calls the <span class="mono">my_access</span> RPC on Supabase with that JWT.</li>
       <li><span class="mono">my_access</span> reads the Google-proven email and checks <span class="mono">access_allowlist</span>.</li>
       <li>No row: sign out and denied. A row with employee: returns the role plus <span class="mono">employee_id</span>.</li>
@@ -446,12 +470,12 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
     </ul>
     <h4>Tile Tap and Outbox</h4>
     <ul>
-      <li><b>Tile tap:</b> <span class="mono">POST /api/cleans</span> with <span class="mono">apartmentId</span> and date; backend runs <span class="mono">clean_details</span> then <span class="mono">outbox_store</span>; answers <span class="mono">202</span> for new or <span class="mono">200</span> for duplicate; WhatsApp opens to the property owner.</li>
+      <li><b>Tile tap:</b> <span class="mono">POST /api/cleans</span> with <span class="mono">apartmentId</span> and date; backend runs <span class="mono">clean_details</span> (user JWT) then <span class="mono">outbox_store</span> (relay token, no JWT); answers <span class="mono">202</span> for new or <span class="mono">200</span> <span class="mono">already-recorded</span> for a repeat; WhatsApp opens to the <b>company</b> WhatsApp number.</li>
       <li><b>Employee emails:</b> seeded into <span class="mono">access_allowlist</span> from the employees page with name, Gmail, and phone.</li>
     
-      <li>WhatsApp opens via a <span class="mono">wa.me</span> link to the property owner phone.</li>
+      <li>WhatsApp opens via a <span class="mono">wa.me</span> link to the company WhatsApp number from Settings (not a per-property owner phone).</li>
       <li>After <span class="mono">outbox_store</span>, the row is written as <b>PENDING</b>.</li>
-      <li><span class="mono">RelayScheduler</span> polls PENDING rows and marks them <b>RELAYED</b>, authenticating with <span class="mono">OUTBOX_RELAY_TOKEN</span>.</li>
+      <li><span class="mono">RelayScheduler</span> polls PENDING rows (first after 20 s, then 15 s after each run, 20 rows at a time) and marks them <b>RELAYED</b>, authenticating with <span class="mono">OUTBOX_RELAY_TOKEN</span>.</li>
       <li>The VM <span class="mono">.env</span> includes <span class="mono">SUPABASE_ANON_KEY</span> so the outbox relay can call Supabase.</li>
       <li><span class="mono">CORS_ALLOW_ORIGIN</span> is set to the Cloudflare Pages URL so the browser can call the API.</li></ul>
     
@@ -461,13 +485,13 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <li>Frontend POSTs <span class="mono">/api/cleans</span> with <span class="mono">apartmentId</span> and <span class="mono">date</span> in the body, and the session JWT as <span class="mono">Authorization: Bearer</span>.</li>
       <li>Backend verifies the JWT via the JWKS public key — signature, expiry, not-before (<span class="mono">nbf</span>), issuer, audience, and role <span class="mono">authenticated</span>.</li>
       <li>Backend calls <span class="mono">clean_details</span> for that apartment and date.</li>
-      <li>Backend calls <span class="mono">outbox_store</span>, writing a row with apartment ID, date, and status <b>PENDING</b>.</li>
-      <li>Backend returns <span class="mono">202</span> for a new clean or <span class="mono">200</span> for a duplicate.</li>
-      <li>Frontend builds the <span class="mono">wa.me</span> link in <span class="mono">whatsapp.ts</span> using the company WhatsApp number from <span class="mono">app_state</span> <span class="mono">settings.whatsapp</span>, returned as <span class="mono">notifyWhatsapp</span> by <span class="mono">employee_home</span>.</li>
-      <li>Frontend opens the link with <span class="mono">window.open</span>.</li>
+      <li>Backend calls <span class="mono">outbox_store</span> with the anon key and <span class="mono">OUTBOX_RELAY_TOKEN</span> (not the user JWT), writing a row with apartment ID, date, and status <b>PENDING</b>.</li>
+      <li>Backend returns <span class="mono">202</span> <span class="mono">accepted</span> for a new clean or <span class="mono">200</span> <span class="mono">already-recorded</span> for a repeat.</li>
+      <li>Frontend builds the <span class="mono">wa.me</span> link in <span class="mono">employee-tiles.tsx</span> (phone cleaned by <span class="mono">toWhatsAppPhone</span> in <span class="mono">whatsapp.ts</span>) using the company WhatsApp number from <span class="mono">app_state</span> <span class="mono">settings.whatsapp</span>, returned as <span class="mono">notifyWhatsapp</span> by <span class="mono">employee_home</span>.</li>
+      <li>The tile itself is a link (<span class="mono">&lt;a href="https://wa.me/…"&gt;</span>), so WhatsApp opens in the same tap with no pop-up blocker; the API call uses <span class="mono">keepalive</span> so it finishes in the background.</li>
       <li><span class="mono">RelayScheduler</span> (background job in Spring Boot) wakes on a timer and reads PENDING outbox rows.</li>
-      <li>It sends WhatsApp via <span class="mono">wa.me</span> and marks the row <b>RELAYED</b>.</li>
-      <li><b>Caveat:</b> the employee must still tap Send in WhatsApp — if cancelled, the row is RELAYED but the owner never receives the message.</li>
+      <li>It adds a notice to the in-memory owner feed (<span class="mono">/api/notifications/latest</span>) and marks the row <b>RELAYED</b>. (Fixed: the relay does <b>not</b> send WhatsApp; only the employee's tap does.)</li>
+      <li><b>Caveat:</b> the employee must still tap Send in WhatsApp — if cancelled, the clean is still recorded and RELAYED, but the WhatsApp message never arrives.</li>
       <li>The number is company-wide from the Settings page; cloud-sync writes the payload to Supabase. It is not a per-property owner number.</li>
     </ul>
 
@@ -479,7 +503,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <li><span class="mono">SUPABASE_ANON_KEY</span>: the public / publishable key (legacy value often starts with <span class="mono">eyJ</span>). Never the <span class="mono">service_role</span> key.</li>
       <li><span class="mono">GOOGLE_OAUTH_CLIENT_ID</span>: from the Google Cloud OAuth web client created for the <b>Apartment Notifications</b> project.</li>
       <li><span class="mono">GOOGLE_OAUTH_CLIENT_SECRET</span>: from the same Google Cloud OAuth web client.</li>
-      <li><span class="mono">SITE_URL</span> is a GitHub <b>variable</b> (not a secret), value <span class="mono">https://dclean-arkatasks.pages.dev</span> (Cloudflare Pages). Add later if needed; the workflow reads <span class="mono">CORS_ALLOW_ORIGIN</span>.</li>
+      <li><span class="mono">CORS_ALLOW_ORIGIN</span> is a GitHub <b>variable</b> (not a secret), value <span class="mono">https://dclean-arkatasks.pages.dev</span> (Cloudflare Pages). The setup workflow reads it as <span class="mono">SITE_URL</span> (Supabase site URL + redirect allow-list); the deploy workflow puts it in the VM <span class="mono">.env</span> for Nginx CORS. There is no separate <span class="mono">SITE_URL</span> variable.</li>
       <li>Run the <b>Supabase setup</b> workflow on the <span class="mono">light</span> branch and tick <b>Run supabase/schema.sql</b>. That creates allowlist, <span class="mono">my_access</span>, outbox, and <span class="mono">employee_home</span>, and seeds admins <span class="mono">okithaservices@gmail.com</span> and <span class="mono">lahiruvid@gmail.com</span>.</li>
       <li style="color:red"><b>BOM issue (fixed Dec 6):</b> <span class="mono">schema.sql</span> was saved as UTF-8 <b>with BOM</b>. The invisible byte-order mark at the start of the file made the Supabase query endpoint return HTTP 400 syntax error.</li>
       <li style="color:red"><b>Fix:</b> stripped the BOM and re-saved as UTF-8 without BOM. Pushed to <span class="mono">light</span> (commit <span class="mono">1d50da8</span>) and <span class="mono">AWS</span> (commit <span class="mono">f7f8f26</span>).</li>
@@ -494,7 +518,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <li>Make the deploy key: <span class="mono">ssh-keygen -t ed25519 -f arkatasks_deploy -C deploy@arkatasks</span>. Private half → <span class="mono">SSH_PRIVATE_KEY</span>; public half → <span class="mono">deploy_ssh_public_key</span>.</li>
       <li>Copy <span class="mono">terraform.tfvars.example</span> to <span class="mono">terraform.tfvars</span> (git-ignored), set region and the public key, then run <span class="mono">terraform init</span> and <span class="mono">terraform apply</span> by hand locally (not from CI).</li>
       <li>The VM is a <span class="mono">t3.micro</span>: <b>x86_64 only</b>, never <span class="mono">t4g</span> (ARM) — the app image is built for <span class="mono">linux/amd64</span>.</li>
-      <li>Image: newest official Debian 12 amd64 AMI (or Ubuntu 24.04 amd64 with <span class="mono">os = "ubuntu"</span>).</li>
+      <li>Image: newest official Debian 12 amd64 AMI (or Ubuntu 24.04 amd64 with <span class="mono">os = "ubuntu"</span>). <b>Our run:</b> the Debian lookup returned no image, so <span class="mono">os = "ubuntu"</span> was added to <span class="mono">terraform.tfvars</span>.</li>
       <li>Disk: 30 GB <span class="mono">gp3</span>, encrypted. CPU credits <span class="mono">standard</span> so it can never bill extra CPU.</li>
       <li>One security group opens ports 22, 80, and 443 (GCP needed two firewall rules for this).</li>
       <li>The AWS key pair holds the public key. EC2 <b>user data</b> (the old GCP startup script) creates the <span class="mono">deploy</span> user with that key and passwordless sudo, then runs <span class="mono">vm-bootstrap.sh</span> (1 GB swap, Docker, <span class="mono">/opt/arkatasks</span>).</li>
@@ -517,20 +541,20 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
     <div class="iv-grid">
       <div class="box" style="grid-column:1/-1">
         <h5>Say it in 30 seconds</h5>
-        <p class="pitch">ArkaTasks schedules a cleaning team of about 20 people across 50+ apartments, and cut daily planning from about 3 hours to 30 minutes. The front end is a static Next.js app on Cloudflare's CDN. People sign in with Google through Supabase Auth, which gives the browser a short-lived RS256 JWT. Employees call a single Spring Boot service behind Nginx on one AWS t3.micro; the service verifies the JWT against Supabase's public keys, then calls Postgres with the <i>same</i> token so row-level security still applies. Instead of a message broker, a transactional outbox table plus a 15-second poller handles notifications. It all runs in two containers for about USD 14 a month.</p>
+        <p class="pitch">ArkaTasks schedules a cleaning team of about 20 people across 50+ apartments, and cut daily planning from about 3 hours to 30 minutes. The front end is a static Next.js app on Cloudflare's CDN. People sign in with Google through Supabase Auth, which gives the browser a short-lived RS256/ES256 JWT through the PKCE flow. Employees call a single Spring Boot service behind Nginx on one AWS t3.micro; the service verifies the JWT against Supabase's public keys, then calls Postgres with the <i>same</i> token so row-level security still applies. Instead of a message broker, a transactional outbox table plus a 15-second poller handles notifications. It all runs in two containers for about USD 14 a month.</p>
       </div>
       <div class="box">
         <h5>Request path</h5>
         <ol>
           <li>Browser loads static files from Cloudflare Pages (no server code).</li>
           <li>Sign in with Google (OAuth 2.0 / OpenID Connect, authorization-code flow).</li>
-          <li>Supabase exchanges the code with the client secret and issues its own RS256 session JWT.</li>
+          <li>Supabase exchanges Google's code with the client secret; the browser then trades Supabase's own code plus its PKCE verifier for an RS256/ES256 session JWT.</li>
           <li>Employee app calls <span class="mono">/api/*</span> with <span class="mono">Authorization: Bearer &lt;JWT&gt;</span> via the Cloudflare proxy.</li>
           <li>Nginx on EC2 terminates TLS, adds CORS, applies rate limits.</li>
           <li>Spring Boot's JWT filter runs before any controller.</li>
           <li>It verifies signature, exp, iss, aud with cached JWKS public keys.</li>
           <li>It calls Postgres functions with the same JWT; RLS and the allowlist apply.</li>
-          <li>Outbox relay polls PENDING rows every 15 s and marks them RELAYED.</li>
+          <li>The tap is stored as PENDING with the relay token (not the JWT); the outbox relay polls every 15 s and marks rows RELAYED.</li>
         </ol>
       </div>
       <div class="box">
@@ -602,15 +626,15 @@ const CFG = {
      items: ["Authorized redirect URI: <span class='mono'>https://&lt;ref&gt;.supabase.co/auth/v1/callback</span>", "This is sign-in only. Hosting moved to AWS; Google sign-in stays."]},
     {title: "Prepare Supabase", where: "Supabase + GitHub Actions (manual)", done: true,
      text: "Run the <b>Supabase setup</b> workflow (<span class='mono'>supabase-setup.yml</span>). It ran green.",
-     items: ["Runs <span class='mono'>supabase/schema.sql</span>: allowlist with the two admin Gmails, admin-only RLS, outbox table and functions", "Stores the SHA-256 of <span class='mono'>OUTBOX_RELAY_TOKEN</span>, never the token", "Turns on the Google provider; turns off anonymous, email and phone sign-ins"],
+     items: ["Runs <span class='mono'>supabase/schema.sql</span>: allowlist with the two admin Gmails, admin-only RLS, outbox table and functions", "Stores the SHA-256 of <span class='mono'>OUTBOX_RELAY_TOKEN</span>, never the token", "Turns on the Google provider with the client ID + secret; turns off anonymous, email and phone sign-ins", "Sets the Supabase site URL and redirect allow-list from the <span class='mono'>CORS_ALLOW_ORIGIN</span> variable", "Checks that the JWKS has an RSA/EC signing key (the app refuses HS256)"],
      callout: "Replayable: run it again whenever the schema or Auth settings change."},
     {title: "Make the deploy SSH key", where: "Your laptop",
      text: "<span class='mono'>ssh-keygen -t ed25519 -f arkatasks_deploy -C deploy@arkatasks</span>",
      items: ["Private half → GitHub secret <span class='mono'>SSH_PRIVATE_KEY</span>", "Public half → <span class='mono'>deploy_ssh_public_key</span> in <span class='mono'>terraform.tfvars</span> (becomes the AWS key pair)"]},
     {title: "Create the AWS VM (once)", where: "AWS · Terraform from your laptop",
      text: "<span class='mono'>cd ArkaTask-employee-notification/terraform-aws</span> → <span class='mono'>terraform init &amp;&amp; terraform apply</span>.",
-     items: ["One <b>t3.micro</b> (x86_64), Debian 12 amd64 AMI, 30 GB <b>gp3</b>, CPU credits <span class='mono'>standard</span>", "One security group: 80 + 443 (API), 22 (SSH, key-only)", "EC2 <b>user data</b>: creates the <span class='mono'>deploy</span> user, then runs <span class='mono'>vm-bootstrap.sh</span> (1 GB swap, Docker, <span class='mono'>/opt/arkatasks</span>)"],
-     callout: "Needs <span class='mono'>aws configure</span> first (IAM user or SSO profile). Never pick t4g: it is ARM."},
+     items: ["One <b>t3.micro</b> (x86_64), Ubuntu 24.04 amd64 AMI (<span class='mono'>os = \"ubuntu\"</span>; the Debian lookup found no image in our run), 30 GB <b>gp3</b>, CPU credits <span class='mono'>standard</span>", "One security group: 80 + 443 (API), 22 (SSH, key-only)", "EC2 <b>user data</b>: creates the <span class='mono'>deploy</span> user, then runs <span class='mono'>vm-bootstrap.sh</span> (1 GB swap, Docker, <span class='mono'>/opt/arkatasks</span>)"],
+     callout: "Needs <span class='mono'>aws configure</span> first (IAM user or SSO profile). Never pick t4g: it is ARM. Keep the folder with <span class='mono'>terraform.tfvars</span> and <span class='mono'>terraform.tfstate</span>: you need it to destroy or rebuild."},
     {title: "Point GitHub at the VM", where: "GitHub → Settings → Secrets",
      text: "Copy the Terraform output <span class='mono'>vm_external_ip</span> into <b>VM_HOST</b>.",
      items: ["<span class='mono'>VM_USER</span> stays <span class='mono'>deploy</span> (made by user data, passwordless sudo)", "Every other secret is unchanged"],
@@ -628,14 +652,14 @@ const CFG = {
      text: "Multi-stage Dockerfile: Maven build, then Java 21 JRE (alpine), non-root. Built for <b>linux/amd64</b> (matches the x86 t3.micro). Pushed to <span class='mono'>ghcr.io/&lt;owner&gt;/arkatasks-lite-app:&lt;commit&gt;</span>."},
     {title: "SSH, bootstrap, write .env", where: "GitHub Actions → EC2 over SSH",
      text: "Re-runs <span class='mono'>vm-bootstrap.sh</span> (idempotent). Copies the bundle (compose file, Nginx template, deploy script) to <span class='mono'>/opt/arkatasks</span>. Writes <span class='mono'>.env</span> from GitHub Secrets with <b>chmod 600</b>.",
-     callout: "Only the Supabase URL and the public anon key reach the VM, never the service_role key."},
+     callout: "Only the Supabase URL and the public anon key reach the VM, never the service_role key. <b>Lesson from our run:</b> <span class='mono'>scp: Connection closed</span> meant <span class='mono'>SSH_PRIVATE_KEY</span> did not match the VM's public key; a new key pair and a rebuilt VM fixed it."},
     {title: "Start the 2 containers", where: "EC2 · Docker Compose",
      text: "<span class='mono'>docker compose pull &amp;&amp; up -d --wait</span>. The app must pass its health check before Nginx starts.",
      items: ["Health checks: inside the VM and from the internet (security group must allow 80/443)", "Old images pruned to keep the 30 GB disk clean"]},
     {title: "Watch the budget", where: "AWS Billing",
      text: "About USD 14/month in us-east-1 → about USD 82 of the USD 100 credit over 6 months.",
      items: ["Optional: <span class='mono'>budget_alert_email</span> in tfvars creates an AWS Budgets alert at USD 16/month", "Check Billing → Credits once a month"],
-     callout: "On the Free plan the account closes when the credit or the 6 months run out. Upgrade first if the app must keep running."}
+     callout: "On the Free plan the account closes when the credit or the 6 months run out. Upgrade first if the app must keep running. <b>Paused now:</b> the VM was removed with <span class='mono'>terraform destroy</span>. To come back: <span class='mono'>terraform apply</span> → new IP into <span class='mono'>VM_HOST</span> → <b>Run workflow</b> on Deploy Lite."}
   ],
 
   /* ---------- 2. architecture levels ---------- */
@@ -675,7 +699,7 @@ const CFG = {
         {id: "cf", x: 10, y: 120, w: 128, h: 90, label: "Cloudflare", icon: "☁️", color: "amber", lines: ["proxied API", "→ :443"]},
         {id: "gh", x: 10, y: 290, w: 128, h: 90, label: "GitHub", icon: "🐙", color: "slate", lines: ["Actions", "SSH → :22"]},
         {id: "ip", x: 204, y: 196, w: 140, h: 90, label: "Public IPv4", icon: "📍", color: "slate", lines: ["auto-assigned", "new after stop+start"]},
-        {id: "ec2", x: 384, y: 200, w: 334, h: 138, label: "EC2 instance · arkatasks-lite", icon: "🖥️", color: "amber", lines: ["t3.micro · x86_64 · 2 vCPU · 1 GB RAM", "Debian 12 amd64 AMI (or Ubuntu 24.04)", "root disk: 30 GB gp3, encrypted", "swap 1 GB · CPU credits: standard", "IMDSv2 only · no IAM role"]},
+        {id: "ec2", x: 384, y: 200, w: 334, h: 138, label: "EC2 instance · arkatasks-lite", icon: "🖥️", color: "amber", lines: ["t3.micro · x86_64 · 2 vCPU · 1 GB RAM", "Ubuntu 24.04 amd64 AMI (or Debian 12)", "root disk: 30 GB gp3, encrypted", "swap 1 GB · CPU credits: standard", "IMDSv2 only · no IAM role"]},
         {id: "kp", x: 168, y: 408, w: 290, h: 64, label: "Key pair", icon: "🔑", color: "slate", dash: true, lines: ["arkatasks-lite-deploy (ed25519)"]},
         {id: "ud", x: 478, y: 408, w: 294, h: 64, label: "User data (first boot)", icon: "📜", color: "amber", dash: true, lines: ["deploy user + vm-bootstrap.sh"]},
         {id: "sb", x: 805, y: 80, w: 168, h: 90, label: "Supabase", icon: "🗄️", color: "violet", lines: ["hosted, outside AWS", "HTTPS from the VM"]},
@@ -694,7 +718,7 @@ const CFG = {
     {name: "Level 3 · Inside the VM",
      note: "Exactly <b>two containers</b> on one Docker network. Only Nginx publishes ports (80, 443). The app is reachable only as <span class='mono'>app:8080</span> inside the network. Files live in <span class='mono'>/opt/arkatasks</span>; the host has 1 GB swap and small logs.",
      diagram: {w: 980, h: 430,
-      groups: [{x: 150, y: 16, w: 650, h: 400, label: "EC2 t3.micro · Debian 12 · Docker Engine", sub: "1 GB RAM + 1 GB swap · 30 GB gp3 · /opt/arkatasks", color: "amber"}],
+      groups: [{x: 150, y: 16, w: 650, h: 400, label: "EC2 t3.micro · Ubuntu 24.04 · Docker Engine", sub: "1 GB RAM + 1 GB swap · 30 GB gp3 · /opt/arkatasks", color: "amber"}],
       nodes: [
         {id: "net", x: 10, y: 90, w: 124, h: 76, label: "Internet", icon: "🌍", color: "slate", lines: ["ports 80, 443"]},
         {id: "ng", x: 168, y: 70, w: 238, h: 122, label: "nginx container", icon: "🛡️", color: "green", lines: ["nginx:stable-alpine · 48 MB", "TLS :443 · :80 → 443", "gzip · CORS (Pages origin)", "rate limit: login 10/min", "4 API paths, else 404"]},
@@ -758,7 +782,7 @@ const CFG = {
   mapping: [
     ["Provider", "google, project_id", "aws, region"],
     ["Machine", "e2-micro (2 shared vCPU, 1 GB)", "t3.micro (2 burstable vCPU, 1 GB), x86_64 only"],
-    ["Image", "debian-cloud/debian-12", "Debian 12 amd64 AMI (or Ubuntu 24.04 amd64)"],
+    ["Image", "debian-cloud/debian-12", "Ubuntu 24.04 amd64 AMI (os = ubuntu; Debian 12 also supported)"],
     ["Disk", "30 GB pd-standard", "30 GB gp3, encrypted"],
     ["Firewall", "two firewall rules (80/443, 22)", "one security group (80, 443, 22)"],
     ["SSH", "ssh-keys in instance metadata", "AWS key pair + deploy user in user data"],
@@ -785,163 +809,393 @@ const CFG = {
     ]},
 
   /* ---------- 6. flows ---------- */
+  /* Key chips: "origin:name". Origins: google, supabase, github, aws, cloudflare, you, browser.
+     carry  = the key(s) riding on the moving message
+     start  = what each box already holds before step 1
+     adds / removes = what each box gains or loses at that step (shown in "Who holds which key") */
   flows: [
     /* ---- owner login ---- */
     {key: "owner", name: "👑 Owner login",
-     intro: "The owner signs in with Google. Supabase does the OAuth work, gives the browser its own JWT, and the allowlist says <b>admin</b>. The owner app then talks to Supabase <b>directly</b> — the AWS VM is not involved at all.",
+     remember: "<b>Google proves who you are → Supabase gives you its own pass → the allowlist decides if you may enter.</b> Two one-time codes (Google's, then Supabase's) and one secret the browser keeps to itself (the PKCE verifier).",
+     intro: "The owner signs in with Google. Supabase does the OAuth work with Google, then hands the browser its own JWT using <b>PKCE</b> (<span class='mono'>flowType: \"pkce\"</span> in <span class='mono'>src/lib/supabase.ts</span>). The allowlist says <b>admin</b>, and the owner app talks to Supabase <b>directly</b> — the AWS VM is not involved.",
      diagram: {w: 980, h: 420,
       nodes: [
-        {id: "br", x: 20, y: 170, w: 190, h: 90, label: "Browser (owner)", icon: "💻", color: "blue", lines: ["supabase-js client", "session in localStorage"]},
+        {id: "br", x: 20, y: 170, w: 190, h: 90, label: "Browser (owner)", icon: "💻", color: "blue", lines: ["supabase-js client", "localStorage + sessionStorage"]},
         {id: "cf", x: 270, y: 20, w: 200, h: 76, label: "Cloudflare Pages", icon: "☁️", color: "amber", lines: ["static UI (out/)", "no server code"]},
-        {id: "sa", x: 500, y: 170, w: 210, h: 90, label: "Supabase Auth", icon: "🪪", color: "violet", lines: ["/auth/v1/authorize", "/auth/v1/callback"]},
-        {id: "gg", x: 760, y: 20, w: 200, h: 90, label: "Google", icon: "🔐", color: "red", lines: ["accounts.google.com", "consent screen"]},
-        {id: "db", x: 760, y: 300, w: 200, h: 106, label: "Supabase Postgres", icon: "🗄️", color: "violet", lines: ["my_access() RPC", "access_allowlist", "RLS: admin only"]},
+        {id: "sa", x: 500, y: 170, w: 210, h: 90, label: "Supabase Auth", icon: "🪪", color: "violet", lines: ["/authorize · /callback", "/token?grant_type=pkce"]},
+        {id: "gg", x: 760, y: 20, w: 200, h: 90, label: "Google", icon: "🔐", color: "red", lines: ["accounts.google.com", "oauth2.googleapis.com"]},
+        {id: "db", x: 760, y: 300, w: 200, h: 106, label: "Supabase Postgres", icon: "🗄️", color: "violet", lines: ["PostgREST checks the JWT", "my_access() · allowlist", "RLS: is_admin()"]},
         {id: "dash", x: 270, y: 310, w: 210, h: 90, label: "Owner dashboard", icon: "📊", color: "green", dash: true, lines: ["full app with sidebar", "Calendar · Employees …"]}
       ]},
+     start: {sa: ["google:client ID", "google:client secret", "supabase:private signing key"], db: ["supabase:allowlist rows"]},
      steps: [
-      {from: "cf", to: "br", label: "HTML + JS", color: "amber", text: "The browser loads the static app from <b>Cloudflare Pages</b>. No server code runs; these are plain files on a CDN.",
-       wire: "GET https://dclean-arkatasks.pages.dev/\n← 200 OK  (index.html, JS chunks, CSS — from the CDN edge)", why: "Neither AWS nor Supabase is touched yet."},
-      {from: "br", to: "br", callout: "tap: Sign in with Google", text: "The owner taps <b>Sign in with Google</b>. supabase-js starts the OAuth flow.",
-       wire: "supabase.auth.signInWithOAuth({\n  provider: 'google',\n  options: { redirectTo: location.origin }\n})"},
-      {from: "br", to: "sa", label: "GET /authorize?provider=google", bend: 0.1, text: "The browser goes to Supabase Auth's <span class='mono'>/authorize</span> endpoint.",
-       wire: "GET https://<ref>.supabase.co/auth/v1/authorize\n    ?provider=google\n    &redirect_to=https://dclean-arkatasks.pages.dev"},
-      {from: "sa", to: "gg", label: "302 → Google (client_id)", color: "red", bend: 0.1, text: "Supabase redirects the browser to Google with the <b>public client ID</b> and the callback URL.",
-       wire: "302 Location: https://accounts.google.com/o/oauth2/v2/auth\n  ?client_id=<id>.apps.googleusercontent.com\n  &redirect_uri=https://<ref>.supabase.co/auth/v1/callback\n  &response_type=code\n  &scope=openid email profile\n  &state=<random>",
-       why: "The redirect_uri must match the one registered in Google Console exactly, or Google blocks the login."},
-      {from: "gg", to: "gg", callout: "owner picks Gmail + consents", text: "The owner chooses the Gmail account and types the password <b>on Google's page</b>. ArkaTasks never sees it.",
+      {from: "cf", to: "br", label: "HTML + JS (+ public keys)", color: "amber", carry: ["supabase:anon key", "supabase:project URL"],
+       adds: {br: ["supabase:anon key", "supabase:project URL"]},
+       text: "The browser loads the static app from <b>Cloudflare Pages</b>. The Supabase URL and the <b>public anon key</b> are already baked into the JS: Cloudflare Pages put them there at build time from <span class='mono'>NEXT_PUBLIC_SUPABASE_URL</span> / <span class='mono'>NEXT_PUBLIC_SUPABASE_ANON_KEY</span>.",
+       wire: "GET https://dclean-arkatasks.pages.dev/\n← 200 OK  (index.html, JS chunks, CSS — from the CDN edge)\n\nConfig order in supabase.ts:\n  1. settings saved on this device\n  2. /dclean-config.json (git-ignored, optional)\n  3. NEXT_PUBLIC_* values baked in at build",
+       why: "The anon key is public on purpose. It only says \"this is project X\"; row-level security decides what any caller may see."},
+      {from: "br", to: "br", callout: "tap: Owner sign-in → PKCE verifier made", carry: [],
+       adds: {br: ["browser:code_verifier", "browser:intent = owner"]},
+       text: "The owner taps <b>Sign in with Google</b> (owner). The app saves the intent in <span class='mono'>sessionStorage</span>. supabase-js makes a random <b>code_verifier</b> (PKCE) and keeps it in <span class='mono'>localStorage</span>. It sends only its SHA-256 hash (the <b>code_challenge</b>).",
+       wire: "sessionStorage['arkatasks-signin-intent'] = 'owner'\n\nsupabase.auth.signInWithOAuth({\n  provider: 'google',\n  options: {\n    redirectTo: location.origin + '/',\n    queryParams: { prompt: 'select_account' }\n  }\n})\n\nlocalStorage['arkatasks-auth-code-verifier'] = '<random 56+ chars>'\ncode_challenge = base64url(SHA-256(code_verifier))",
+       why: "The verifier never leaves the browser until the very last exchange. Whoever steals a code later cannot use it without this."},
+      {from: "br", to: "sa", label: "GET /authorize + code_challenge", bend: 0.1, carry: ["browser:code_challenge"],
+       adds: {sa: ["browser:code_challenge"]},
+       text: "The browser goes to Supabase Auth's <span class='mono'>/authorize</span> endpoint with the provider, where to come back to, and the PKCE <b>challenge</b> (not the verifier).",
+       wire: "GET https://<ref>.supabase.co/auth/v1/authorize\n    ?provider=google\n    &redirect_to=https://dclean-arkatasks.pages.dev/\n    &code_challenge=E9Mel…\n    &code_challenge_method=s256\n    &prompt=select_account",
+       why: "redirect_to must be inside the Auth allow-list (site_url + /**), which the Supabase setup workflow set from the CORS_ALLOW_ORIGIN variable."},
+      {from: "sa", to: "gg", label: "302 → Google (client_id)", color: "red", bend: 0.1, carry: ["google:client ID"],
+       text: "Supabase redirects the browser to Google with the <b>public client ID</b> and the callback URL. It remembers the PKCE challenge in a short-lived flow state.",
+       wire: "302 Location: https://accounts.google.com/o/oauth2/v2/auth\n  ?client_id=<id>.apps.googleusercontent.com\n  &redirect_uri=https://<ref>.supabase.co/auth/v1/callback\n  &response_type=code\n  &scope=email profile …\n  &state=<Supabase-signed state>\n  &prompt=select_account",
+       why: "The redirect_uri must match the one registered in Google Cloud Console exactly, or Google blocks the login."},
+      {from: "gg", to: "gg", callout: "owner picks Gmail + types password on Google", carry: [],
+       text: "Google shows the account chooser (<span class='mono'>prompt=select_account</span>). The owner picks the Gmail and types the password <b>on Google's page</b>. ArkaTasks and Supabase never see the password.",
        wire: "(Google's own page — the password stays with Google)"},
-      {from: "gg", to: "sa", label: "one-time code (via browser)", color: "red", bend: 0.1, text: "Google sends the browser to the Supabase callback with a <b>one-time authorization code</b>.",
-       wire: "GET https://<ref>.supabase.co/auth/v1/callback\n    ?code=4/0Ab…   (single use, expires in minutes)\n    &state=<same random>", why: "The browser is only the messenger. The code is useless without the client secret."},
-      {from: "sa", to: "gg", label: "code + client_secret", color: "violet", bend: 0.32, text: "Server to server: Supabase swaps the code plus the <b>client secret</b> (kept in Supabase's vault) with Google.",
-       wire: "POST https://oauth2.googleapis.com/token\n  grant_type=authorization_code\n  code=4/0Ab…\n  client_id=<id>.apps.googleusercontent.com\n  client_secret=•••••• (Supabase vault)\n  redirect_uri=https://<ref>.supabase.co/auth/v1/callback"},
-      {from: "gg", to: "sa", label: "ID token + access token", color: "red", bend: 0.32, text: "Google answers with an <b>ID token</b> (a JWT with email and name) and a Google <b>access token</b>. Supabase reads the verified email.",
-       wire: "{\n  \"id_token\": \"eyJ…\"   → { email, name, email_verified: true }\n  \"access_token\": \"ya29…\",\n  \"expires_in\": 3599\n}"},
-      {from: "sa", to: "br", label: "session JWT + refresh token", color: "violet", bend: 0.1, text: "Supabase creates <b>its own</b> session: an RS256-signed access JWT (~1 h) and an opaque refresh token. supabase-js stores both in <span class='mono'>localStorage</span>.",
-       wire: "302 → https://dclean-arkatasks.pages.dev/#access_token=eyJ…&refresh_token=…\n\nlocalStorage['arkatasks-auth'] = {\n  access_token: 'eyJhbGciOiJSUzI1NiIs…',\n  refresh_token: 'v1.Mx…',\n  expires_at: <now + 3600>\n}", why: "From here on, only the Supabase JWT matters. Google's tokens are not used by ArkaTasks."},
-      {from: "br", to: "db", label: "rpc my_access() + Bearer", color: "violet", bend: 0.06, text: "The front end deliberately calls the <span class='mono'>my_access</span> SQL function with the JWT.",
-       wire: "POST https://<ref>.supabase.co/rest/v1/rpc/my_access\nAuthorization: Bearer eyJ…\napikey: <anon key>\n\n{}"},
-      {from: "db", to: "br", label: "role = admin", color: "violet", bend: 0.06, text: "<span class='mono'>my_access</span> reads the email inside the JWT and finds an <b>admin</b> row in <span class='mono'>access_allowlist</span>.",
-       wire: "[{ \"email\": \"lahiruvid@gmail.com\",\n   \"role\": \"admin\",\n   \"employee_id\": null }]", why: "No row → the app signs out and refuses. Google proving the email is not enough; the allowlist decides."},
-      {from: "br", to: "dash", label: "render owner app", color: "green", text: "<span class='mono'>resolveAuth</span> sees <b>admin</b> and shows the full dashboard with the sidebar.",
-       wire: "resolveAuth() → getSession() → my_access() → role 'admin' → <Dashboard/>"},
-      {from: "dash", to: "db", label: "read/write app_state (RLS)", color: "violet", text: "The owner app reads and writes data <b>directly in Supabase</b>. Row-level security allows it only because the JWT's email is an admin.",
-       wire: "GET /rest/v1/app_state?id=eq.main\nAuthorization: Bearer eyJ…  (admin email inside)\n← 200 (RLS policy: is_admin())", why: "The owner path never touches Nginx or Spring Boot on AWS."}
+      {from: "gg", to: "sa", label: "Google code (via browser)", color: "red", bend: 0.1, carry: ["google:Google auth code"],
+       adds: {sa: ["google:Google auth code"]},
+       text: "Google sends the browser to the Supabase callback with <b>Google's one-time authorization code</b>.",
+       wire: "GET https://<ref>.supabase.co/auth/v1/callback\n    ?code=4/0Ab…   (Google's code: single use, minutes)\n    &state=<same state>",
+       why: "The browser is only the messenger. Google's code is useless without the client secret, which only Supabase has."},
+      {from: "sa", to: "gg", label: "Google code + client_secret", color: "violet", bend: 0.32, carry: ["google:Google auth code", "google:client secret"],
+       removes: {sa: ["Google auth code"]},
+       text: "Server to server: Supabase swaps Google's code plus the <b>client secret</b> with Google. The secret is in Supabase Auth's Google provider settings, put there by the <b>Supabase setup</b> workflow from the GitHub secret <span class='mono'>GOOGLE_OAUTH_CLIENT_SECRET</span>.",
+       wire: "POST https://oauth2.googleapis.com/token\n  grant_type=authorization_code\n  code=4/0Ab…\n  client_id=<id>.apps.googleusercontent.com\n  client_secret=••••••\n  redirect_uri=https://<ref>.supabase.co/auth/v1/callback"},
+      {from: "gg", to: "sa", label: "ID token + Google access token", color: "red", bend: 0.32, carry: ["google:Google ID token", "google:Google access token"],
+       adds: {sa: ["google:Google ID token", "google:Google access token"]},
+       text: "Google answers with an <b>ID token</b> (a JWT signed by Google: email, name, <span class='mono'>email_verified</span>) and a Google <b>access token</b>. Supabase takes the verified email.",
+       wire: "{\n  \"id_token\": \"eyJ…\"   → { iss: accounts.google.com, email, name, email_verified: true }\n  \"access_token\": \"ya29…\",\n  \"expires_in\": 3599\n}",
+       why: "ArkaTasks never calls Google APIs, so Google's tokens stop here."},
+      {from: "sa", to: "sa", callout: "user saved · Supabase one-time code made", carry: [],
+       adds: {sa: ["supabase:Supabase auth code"]},
+       text: "Supabase finds or creates the user in <span class='mono'>auth.users</span> with <span class='mono'>app_metadata.provider = \"google\"</span>, and makes <b>its own one-time code</b> tied to the PKCE challenge.",
+       wire: "auth.users: { id: 7f3c…, email: lahiruvid@gmail.com,\n              app_metadata: { provider: 'google', providers: ['google'] } }\nflow_state: { auth_code: <uuid>, code_challenge: E9Mel…, method: s256 }"},
+      {from: "sa", to: "br", label: "302 → site ?code=… (Supabase code)", color: "violet", bend: 0.1, carry: ["supabase:Supabase auth code"],
+       adds: {br: ["supabase:Supabase auth code"]},
+       text: "Supabase sends the browser back to the site with <b>Supabase's</b> one-time code in the URL. No token is in the URL.",
+       wire: "302 Location: https://dclean-arkatasks.pages.dev/?code=<Supabase auth code>",
+       why: "This is a second, different code. Google's code has already been used up."},
+      {from: "br", to: "sa", label: "POST /token: code + verifier", color: "violet", bend: 0.1, carry: ["supabase:Supabase auth code", "browser:code_verifier"],
+       removes: {br: ["Supabase auth code", "code_verifier"], sa: ["Supabase auth code", "code_challenge"]},
+       text: "supabase-js sees <span class='mono'>?code=</span> (<span class='mono'>detectSessionInUrl: true</span>) and swaps it plus the <b>code_verifier</b>. Supabase checks <span class='mono'>SHA-256(verifier) = challenge</span>.",
+       wire: "POST https://<ref>.supabase.co/auth/v1/token?grant_type=pkce\napikey: <anon key>\n\n{ \"auth_code\": \"<Supabase auth code>\",\n  \"code_verifier\": \"<random 56+ chars>\" }",
+       why: "Proof that the browser finishing the login is the same one that started it."},
+      {from: "sa", to: "br", label: "session JWT + refresh token", color: "violet", bend: 0.1, carry: ["supabase:access JWT", "supabase:refresh token"],
+       adds: {br: ["supabase:access JWT", "supabase:refresh token"]},
+       text: "Supabase signs an access <b>JWT</b> with its private key (RS256 or ES256, about 1 h) and returns an opaque <b>refresh token</b>. supabase-js stores both under <span class='mono'>arkatasks-auth</span>.",
+       wire: "localStorage['arkatasks-auth'] = {\n  access_token: 'eyJhbGciOiJFUzI1NiIs…',   // JWT, ~1 h\n  refresh_token: '<short opaque string>',\n  expires_at: <now + 3600>,\n  user: { email, app_metadata: { provider: 'google' } }\n}",
+       why: "From here on only the Supabase JWT matters. (Supabase may also return Google's token as provider_token; this app ignores it.)"},
+      {from: "br", to: "br", callout: "resolveAuth: getSession() · clear ?code from URL", carry: [],
+       text: "<span class='mono'>resolveAuth()</span> calls <span class='mono'>getSession()</span>, then removes <span class='mono'>code</span> and <span class='mono'>state</span> from the address bar so nothing is left in browser history.",
+       wire: "const { data } = await supabase.auth.getSession()\nclearOAuthParams()   // history.replaceState: drop ?code, ?state"},
+      {from: "br", to: "db", label: "rpc my_access() + Bearer JWT", color: "violet", bend: 0.06, carry: ["supabase:access JWT", "supabase:anon key"],
+       text: "The front end deliberately calls the <span class='mono'>my_access</span> SQL function with the JWT. Nothing calls it automatically.",
+       wire: "POST https://<ref>.supabase.co/rest/v1/rpc/my_access\nAuthorization: Bearer eyJ…   ← the user's JWT\napikey: <anon key>            ← which project\n\n{}"},
+      {from: "db", to: "db", callout: "JWT checked · only a Google email counts", carry: [],
+       text: "PostgREST checks the JWT's signature itself. <span class='mono'>current_google_email()</span> returns the email <b>only if</b> <span class='mono'>app_metadata.provider</span> is <span class='mono'>google</span>, then <span class='mono'>my_access()</span> looks it up in <span class='mono'>access_allowlist</span>.",
+       wire: "current_google_email():\n  if auth.jwt()->'app_metadata' says google → lower(trim(email))\n  else NULL   (email/password or phone users never match)\nmy_access(): SELECT … FROM access_allowlist WHERE email = current_google_email()",
+       why: "A self-registered email address could never sneak onto the allowlist."},
+      {from: "db", to: "br", label: "role = admin", color: "violet", bend: 0.06, carry: [],
+       text: "<span class='mono'>my_access</span> finds an <b>admin</b> row.",
+       wire: "[{ \"email\": \"lahiruvid@gmail.com\", \"role\": \"admin\",\n   \"employee_id\": null, \"display_name\": \"Lahiru\" }]",
+       why: "No row → the app signs out at once and shows \"not on the ArkaTasks access list\"."},
+      {from: "br", to: "dash", label: "render owner app", color: "green", carry: [],
+       adds: {br: ["browser:last role = admin"]},
+       text: "<span class='mono'>resolveAuth</span> sees <b>admin</b> and shows the full dashboard. It also remembers \"this user is admin\" (no token) so the owner app can open offline.",
+       wire: "localStorage['arkatasks-last-access-v1'] = { userId, role: 'admin', email }\n→ <Dashboard/>"},
+      {from: "dash", to: "db", label: "read/write app_state (RLS)", color: "violet", carry: ["supabase:access JWT"],
+       text: "The owner app reads and writes data <b>directly in Supabase</b>. Row-level security allows it only because the JWT's email is an admin.",
+       wire: "GET /rest/v1/app_state?id=eq.main\nAuthorization: Bearer eyJ…  (admin email inside)\n← 200 (RLS policy: is_admin())",
+       why: "The owner path never touches Nginx or Spring Boot on AWS."}
      ]},
 
     /* ---- employee login ---- */
     {key: "employee", name: "🧹 Employee login",
-     intro: "Same Google start. The allowlist says <b>employee</b>, so the front end calls the Spring Boot API on AWS with the JWT. The API verifies the token itself, re-checks the allowlist, and returns today's and tomorrow's tiles.",
+     remember: "<b>Same Google + PKCE start → my_access says employee → the browser asks permission (CORS preflight) → Spring Boot checks the JWT with Supabase's public key → asks Supabase again with the same JWT.</b>",
+     intro: "Same Google start as the owner. The allowlist says <b>employee</b>, so the front end calls the Spring Boot API on AWS with the JWT. The API verifies the token itself, re-checks the allowlist with the <b>same</b> JWT, and returns today's and tomorrow's tiles.",
      diagram: {w: 980, h: 430,
       groups: [{x: 250, y: 280, w: 450, h: 138, label: "AWS EC2 t3.micro", color: "amber"}],
       nodes: [
         {id: "br", x: 20, y: 170, w: 180, h: 76, label: "Browser (phone)", icon: "📱", color: "blue", lines: ["supabase-js + tiles UI"]},
         {id: "gg", x: 240, y: 20, w: 170, h: 64, label: "Google", icon: "🔐", color: "red", lines: ["account chooser"]},
-        {id: "sa", x: 450, y: 20, w: 200, h: 64, label: "Supabase Auth", icon: "🪪", color: "violet", lines: ["session JWT (RS256)"]},
+        {id: "sa", x: 450, y: 20, w: 200, h: 64, label: "Supabase Auth", icon: "🪪", color: "violet", lines: ["PKCE · session JWT"]},
         {id: "db", x: 780, y: 20, w: 180, h: 106, label: "Supabase Postgres", icon: "🗄️", color: "violet", lines: ["my_access()", "employee_home()", "access_allowlist"]},
         {id: "ng", x: 266, y: 320, w: 180, h: 76, label: "nginx", icon: "🛡️", color: "green", lines: [":443 · CORS · 10/min"]},
         {id: "app", x: 486, y: 320, w: 200, h: 76, label: "Spring Boot app", icon: "☕", color: "blue", lines: ["JwtFilter → controller"]},
         {id: "jw", x: 780, y: 220, w: 180, h: 76, label: "JWKS", icon: "🔑", color: "slate", dash: true, lines: ["public keys by kid"]}
       ]},
+     start: {app: ["supabase:anon key", "supabase:JWKS public key"], jw: ["supabase:JWKS public key"]},
      steps: [
-      {from: "br", to: "gg", label: "Sign in with Google", color: "red", text: "The employee taps <b>Sign in with Google</b> and picks their Gmail. (Same OAuth dance as the owner flow, steps 2–8.)",
-       wire: "supabase.auth.signInWithOAuth({ provider: 'google' })"},
-      {from: "gg", to: "sa", label: "code → exchanged", color: "red", text: "Google's one-time code reaches Supabase, which swaps it (with the client secret) for Google's ID token.",
-       wire: "callback?code=… → POST oauth2.googleapis.com/token → id_token { email: 'maria.c@gmail.com' }"},
-      {from: "sa", to: "br", label: "session JWT", color: "violet", text: "Supabase gives the phone its own <b>session JWT</b> and refresh token, stored in <span class='mono'>localStorage</span>.",
-       wire: "localStorage['arkatasks-auth'] = { access_token: 'eyJ…', refresh_token: '…' }"},
-      {from: "br", to: "db", label: "my_access()", color: "violet", text: "The front end asks the allowlist who this is.",
-       wire: "POST /rest/v1/rpc/my_access\nAuthorization: Bearer eyJ…"},
-      {from: "db", to: "br", label: "role = employee", color: "violet", bend: 0.12, text: "The allowlist row says <b>employee</b> and links an <span class='mono'>employee_id</span>.",
-       wire: "[{ \"email\": \"maria.c@gmail.com\", \"role\": \"employee\", \"employee_id\": \"emp-17\" }]", why: "Not on the list → signed out and refused before any API call."},
-      {from: "br", to: "ng", label: "POST /api/login + Bearer", color: "green", text: "The front end calls the Spring Boot API on AWS (through Cloudflare's proxy) with the <b>same JWT</b>.",
-       wire: "POST https://api.<domain>/api/login\nAuthorization: Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6…\nOrigin: https://dclean-arkatasks.pages.dev\nContent-Type: application/json\n\n{}"},
-      {from: "ng", to: "app", label: "proxy → app:8080", color: "green", text: "Nginx terminates TLS, adds the CORS headers, applies the login rate limit (10 per minute, burst 5) and forwards to <span class='mono'>app:8080</span>.",
+      {from: "br", to: "gg", label: "Sign in with Google (PKCE)", color: "red", carry: ["browser:code_challenge"],
+       adds: {br: ["browser:intent = employee"]},
+       text: "The employee taps <b>Sign in with Google</b> (employee). It is the same PKCE dance as the owner flow, steps 2–12: verifier in the browser, Google's code, client secret on Supabase, then Supabase's code.",
+       wire: "sessionStorage['arkatasks-signin-intent'] = 'employee'\nsupabase.auth.signInWithOAuth({ provider: 'google', … })"},
+      {from: "gg", to: "sa", label: "Google code → exchanged", color: "red", carry: ["google:Google auth code"],
+       text: "Google's one-time code reaches Supabase, which swaps it (with the client secret) for Google's ID token and the verified email.",
+       wire: "callback?code=4/0Ab… → POST oauth2.googleapis.com/token\n→ id_token { email: 'maria.c@gmail.com', email_verified: true }"},
+      {from: "sa", to: "br", label: "?code → /token → JWT", color: "violet", carry: ["supabase:access JWT", "supabase:refresh token"],
+       adds: {br: ["supabase:access JWT", "supabase:refresh token"]},
+       text: "Supabase sends its own code to the site. supabase-js swaps it plus the verifier for the <b>session JWT</b> and refresh token, stored in <span class='mono'>localStorage['arkatasks-auth']</span>.",
+       wire: "POST /auth/v1/token?grant_type=pkce { auth_code, code_verifier }\n← { access_token: 'eyJ…', refresh_token: '…' }"},
+      {from: "br", to: "db", label: "my_access()", color: "violet", carry: ["supabase:access JWT"],
+       text: "The front end asks the allowlist who this is.",
+       wire: "POST /rest/v1/rpc/my_access\nAuthorization: Bearer eyJ…\napikey: <anon key>"},
+      {from: "db", to: "br", label: "role = employee", color: "violet", bend: 0.12, carry: [],
+       text: "The allowlist row says <b>employee</b> and links an <span class='mono'>employee_id</span>.",
+       wire: "[{ \"email\": \"maria.c@gmail.com\", \"role\": \"employee\", \"employee_id\": \"emp-17\" }]",
+       why: "Not on the list → signed out and refused before any API call."},
+      {from: "br", to: "ng", label: "OPTIONS (CORS preflight)", color: "slate", carry: [],
+       text: "Because the request goes to another origin <b>with an Authorization header</b>, the browser first asks Nginx for permission. Nginx answers <b>204</b> itself; Spring Boot never sees it.",
+       wire: "OPTIONS https://api.<domain>/api/login\nOrigin: https://dclean-arkatasks.pages.dev\nAccess-Control-Request-Method: POST\nAccess-Control-Request-Headers: authorization\n\n← 204\nAccess-Control-Allow-Origin: https://dclean-arkatasks.pages.dev   (CORS_ALLOW_ORIGIN)\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\nAccess-Control-Allow-Headers: Authorization, Content-Type\nAccess-Control-Max-Age: 600",
+       why: "If CORS_ALLOW_ORIGIN is wrong, the browser blocks the call here, even though the server is fine."},
+      {from: "br", to: "ng", label: "POST /api/login + Bearer", color: "green", bend: 0.2, carry: ["supabase:access JWT"],
+       text: "The front end calls the Spring Boot API on AWS with the <b>same JWT</b>. The address comes from <span class='mono'>NEXT_PUBLIC_API_BASE_URL</span>.",
+       wire: "POST https://api.<domain>/api/login\nAuthorization: Bearer eyJhbGciOiJFUzI1NiIsImtpZCI6…\nOrigin: https://dclean-arkatasks.pages.dev\n\n(no body)"},
+      {from: "ng", to: "app", label: "proxy → app:8080", color: "green", carry: ["supabase:access JWT"],
+       text: "Nginx terminates TLS, applies the login rate limit (10 per minute per IP, burst 5, else <b>429</b>) and forwards to <span class='mono'>app:8080</span>.",
        wire: "location = /api/login {\n  limit_req zone=login burst=5 nodelay;\n  proxy_pass http://app:8080;\n}"},
-      {from: "app", to: "jw", label: "kid → public key", color: "slate", text: "The JWT filter reads the token header and looks up the signing key by <span class='mono'>kid</span> in the cached JWKS.",
-       wire: "header  { \"alg\": \"RS256\", \"kid\": \"a1b2…\", \"typ\": \"JWT\" }\nJwksCache.find(\"a1b2…\")  → RSA public key\n(source: https://<ref>.supabase.co/auth/v1/.well-known/jwks.json)", why: "Public keys can check a signature but can never create one."},
-      {from: "app", to: "app", callout: "verify: signature · exp · nbf · iss · aud · role", text: "Signature (RS256/ES256 only), <span class='mono'>exp</span>, <span class='mono'>nbf</span>, <span class='mono'>iss</span>, <span class='mono'>aud</span>, <span class='mono'>role</span>. Any failure → <b>401</b> before any controller runs.",
-       wire: "✔ alg RS256 matches key   ✘ HS256 / none refused\n✔ exp > now − 30 s       ✔ nbf ≤ now + 30 s\n✔ iss = https://<ref>.supabase.co/auth/v1\n✔ aud = authenticated    ✔ role = authenticated"},
-      {from: "app", to: "db", label: "my_access() · same JWT", color: "violet", text: "The API asks Supabase again, <b>with the user's JWT</b>, to confirm the employee. No service_role key is used.",
-       wire: "POST /rest/v1/rpc/my_access\nAuthorization: Bearer <the employee's JWT>\napikey: <anon key>"},
-      {from: "app", to: "db", label: "employee_home(today, tomorrow)", color: "violet", bend: -0.18, text: "The API loads the employee's apartments for today and tomorrow.",
-       wire: "POST /rest/v1/rpc/employee_home\n{ \"p_today\": \"2026-12-07\", \"p_tomorrow\": \"2026-12-08\" }"},
-      {from: "app", to: "br", label: "200 · tiles JSON", color: "green", bend: 0.2, text: "The API returns the tiles. The phone shows them — no sidebar, nothing else.",
-       wire: "{\n  \"employeeId\": \"emp-17\", \"name\": \"Maria\",\n  \"notifyWhatsapp\": \"+39…\",\n  \"today\":    [{ \"apartmentId\": \"apt-12\", \"name\": \"Via Roma 5\" }],\n  \"tomorrow\": [{ \"apartmentId\": \"apt-03\", \"name\": \"Corso Como 9\" }]\n}"}
+      {from: "app", to: "jw", label: "kid → public key", color: "slate", carry: [],
+       text: "The JWT filter reads the token header and finds the signing key by <span class='mono'>kid</span> in the cached JWKS.",
+       wire: "header  { \"alg\": \"ES256\" or \"RS256\", \"kid\": \"a1b2…\", \"typ\": \"JWT\" }\nJwksCache.find(\"a1b2…\")  → public key\nsource: https://<ref>.supabase.co/auth/v1/.well-known/jwks.json\nloaded at start · retry every 30 s while missing · re-read every 12 h\nunknown kid → one refetch, at most once a minute",
+       why: "Keys not loaded yet → the API answers 503, not 401. Public keys can check a signature but never make one."},
+      {from: "app", to: "app", callout: "verify: alg · signature · exp · nbf · iss · aud · role · sub", carry: [],
+       text: "Signature (RS256/ES256 only, and the alg must match the key), <span class='mono'>exp</span>, <span class='mono'>nbf</span>, <span class='mono'>iss</span>, <span class='mono'>aud</span>, <span class='mono'>role</span>, and a non-empty <span class='mono'>sub</span>. Any failure → <b>401</b> before any controller runs.",
+       wire: "✔ alg = key's alg         ✘ HS256 / none refused\n✔ exp + 30 s ≥ now        ✔ nbf − 30 s ≤ now\n✔ iss = https://<ref>.supabase.co/auth/v1\n✔ aud = authenticated     ✔ role = authenticated\n✔ sub not empty           → VerifiedJwt(token, sub, email)"},
+      {from: "app", to: "db", label: "my_access() · same JWT", color: "violet", carry: ["supabase:access JWT", "supabase:anon key"],
+       text: "The API asks Supabase again, <b>with the user's JWT</b>. An admin here gets <b>403</b> (\"This is an owner account\"). No service_role key exists on the VM.",
+       wire: "POST /rest/v1/rpc/my_access\nAuthorization: Bearer <the employee's JWT>\napikey: <anon key>\n→ role employee ✔   (admin → 403, no row → 403)"},
+      {from: "app", to: "db", label: "employee_home(today, tomorrow)", color: "violet", bend: -0.18, carry: ["supabase:access JWT"],
+       text: "The API loads the employee's apartments for today and tomorrow (dates in <span class='mono'>Europe/Rome</span>). Archived employees get nothing.",
+       wire: "POST /rest/v1/rpc/employee_home\n{ \"p_today\": \"2026-12-09\", \"p_tomorrow\": \"2026-12-10\" }"},
+      {from: "app", to: "br", label: "200 · tiles JSON", color: "green", bend: 0.2, carry: [],
+       text: "The API returns the tiles with <span class='mono'>Cache-Control: no-store</span>. The phone shows them — no sidebar, nothing else.",
+       wire: "{\n  \"employeeId\": \"emp-17\", \"name\": \"Maria\", \"phone\": \"+39…\",\n  \"notifyWhatsapp\": \"+39…\", \"companyName\": \"Okitha Services\",\n  \"todayDate\": \"2026-12-09\", \"tomorrowDate\": \"2026-12-10\",\n  \"today\":    [{ \"apartmentId\": \"apt-12\", \"name\": \"Via Roma 5\" }],\n  \"tomorrow\": [{ \"apartmentId\": \"apt-03\", \"name\": \"Corso Como 9\" }]\n}"}
      ]},
 
     /* ---- tap a tile ---- */
     {key: "tap", name: "✅ Employee taps a tile",
-     intro: "The employee taps \"I have cleaned this place\". One tap does two things: it records the clean through the API on AWS, and it opens WhatsApp so photos can go to the owner.",
-     diagram: {w: 980, h: 400,
-      groups: [{x: 250, y: 220, w: 420, h: 166, label: "AWS EC2 t3.micro", color: "amber"}],
+     remember: "<b>One tap, two roads.</b> Road 1: the link opens WhatsApp at once. Road 2: the API checks the JWT, then Supabase stores a PENDING row with the <b>relay token</b> (not the JWT). Every 15 s the relay turns PENDING into RELAYED.",
+     intro: "The employee taps \"I have cleaned this place\". The tile is a <b>link</b> to WhatsApp, and the same tap records the clean through the API on AWS. The outbox relay later moves the row from PENDING to RELAYED and fills the owner's feed.",
+     diagram: {w: 980, h: 420,
+      groups: [{x: 250, y: 220, w: 420, h: 186, label: "AWS EC2 t3.micro", color: "amber"}],
       nodes: [
         {id: "br", x: 24, y: 170, w: 170, h: 80, label: "Browser", icon: "📱", color: "blue", lines: ["employee's phone"]},
-        {id: "cf", x: 288, y: 20, w: 210, h: 76, label: "Cloudflare Pages", icon: "☁️", color: "amber", lines: ["static front end"]},
-        {id: "wa", x: 24, y: 20, w: 170, h: 76, label: "WhatsApp", icon: "💬", color: "green", lines: ["message + photos"]},
-        {id: "ng", x: 268, y: 270, w: 170, h: 90, label: "nginx", icon: "🛡️", color: "green", lines: [":443 TLS", "CORS · rate limit"]},
-        {id: "app", x: 478, y: 270, w: 180, h: 90, label: "app", icon: "☕", color: "blue", lines: ["JwtFilter", "EmployeeService"]},
-        {id: "sb", x: 790, y: 236, w: 170, h: 110, label: "Supabase", icon: "🗄️", color: "violet", lines: ["clean_details()", "outbox_store()", "clean_outbox"]}
+        {id: "wa", x: 24, y: 20, w: 170, h: 76, label: "WhatsApp", icon: "💬", color: "green", lines: ["company number", "employee presses Send"]},
+        {id: "own", x: 300, y: 20, w: 200, h: 76, label: "Owner app", icon: "👑", color: "green", dash: true, lines: ["/api/notifications/latest", "or clean_outbox (RLS)"]},
+        {id: "ng", x: 268, y: 280, w: 170, h: 90, label: "nginx", icon: "🛡️", color: "green", lines: [":443 TLS", "CORS · 60/min"]},
+        {id: "app", x: 478, y: 280, w: 180, h: 110, label: "app", icon: "☕", color: "blue", lines: ["JwtFilter", "EmployeeService", "OutboxRelay ⏱ 15 s"]},
+        {id: "sb", x: 720, y: 24, w: 240, h: 120, label: "Supabase", icon: "🗄️", color: "violet", lines: ["clean_details() · outbox_store()", "outbox_pending() · mark_relayed()", "table clean_outbox", "PENDING → RELAYED"]}
       ]},
+     start: {br: ["supabase:access JWT"], app: ["supabase:anon key", "you:OUTBOX_RELAY_TOKEN"], sb: ["you:SHA-256 of relay token"]},
      steps: [
-      {from: "cf", to: "br", label: "HTML, JS, CSS", color: "amber", callout: "served by Cloudflare's CDN", text: "The browser already has the static front end from <b>Cloudflare Pages</b>. The VM is not involved.",
-       wire: "GET https://dclean-arkatasks.pages.dev/  ← 200 (CDN)"},
-      {from: "br", to: "br", callout: "tap: \"I have cleaned this place\"", text: "The employee, already signed in with Google, taps a tile.",
-       wire: "onClick(tile) → markCleaned({ apartmentId: 'apt-12', date: '2026-12-07' })"},
-      {from: "br", to: "ng", label: "POST /api/cleans + JWT", text: "The front end calls <span class='mono'>POST /api/cleans</span> on the API host, with <span class='mono'>Authorization: Bearer &lt;JWT&gt;</span>.",
-       wire: "POST https://api.<domain>/api/cleans\nAuthorization: Bearer eyJ…\nContent-Type: application/json\n\n{ \"apartmentId\": \"apt-12\", \"date\": \"2026-12-07\" }"},
-      {from: "ng", to: "app", label: "proxy → app:8080", color: "green", text: "Nginx terminates TLS, applies CORS and the rate limit (60/min), and proxies to <span class='mono'>app:8080</span>.",
+      {from: "br", to: "br", callout: "tap: \"I have cleaned this place\"", carry: [],
+       text: "The employee taps a tile. It turns green <b>at once</b> (optimistic). If the API later says no, it turns back and shows the error.",
+       wire: "record(place):\n  setCleaned(key = '2026-12-09:apt-12', true)\n  requestMarkClean('apt-12', '2026-12-09')"},
+      {from: "br", to: "wa", label: "wa.me link (same tap)", color: "green", carry: [],
+       text: "The tile <b>is</b> an <span class='mono'>&lt;a href&gt;</span> to <span class='mono'>wa.me</span>, so the phone opens WhatsApp straight from the tap (no pop-up blocker). The number is the company WhatsApp from Settings (<span class='mono'>notifyWhatsapp</span>).",
+       wire: "https://wa.me/39…?text=I%20have%20cleaned%20this%20place%3A%20Via%20Roma%205%20(09%2F12%2F2026).%20Maria.%20Photos%20follow.",
+       why: "The employee still has to press Send in WhatsApp. Nothing on the server sends WhatsApp messages."},
+      {from: "br", to: "ng", label: "POST /api/cleans + JWT (keepalive)", carry: ["supabase:access JWT"],
+       text: "At the same time the front end calls <span class='mono'>POST /api/cleans</span> (after the same CORS preflight as login). <span class='mono'>keepalive: true</span> lets it finish while WhatsApp is in front.",
+       wire: "POST https://api.<domain>/api/cleans\nAuthorization: Bearer eyJ…\nContent-Type: application/json\n\n{ \"apartmentId\": \"apt-12\", \"date\": \"2026-12-09\" }"},
+      {from: "ng", to: "app", label: "proxy → app:8080", color: "green", carry: ["supabase:access JWT"],
+       text: "Nginx terminates TLS, applies the API rate limit (60 per minute, burst 20; body at most 16 KB) and proxies to <span class='mono'>app:8080</span>.",
        wire: "location = /api/cleans {\n  limit_req zone=api burst=20 nodelay;\n  proxy_pass http://app:8080;\n}"},
-      {from: "app", to: "app", callout: "JWT verified before anything runs", text: "The JWT filter checks the signature (JWKS), expiry, issuer and audience. A bad token gets 401 here.",
-       wire: "JwtFilter → VerifiedJwt(sub, email=maria.c@gmail.com)"},
-      {from: "app", to: "sb", label: "clean_details(JWT)", color: "violet", text: "With the <b>same JWT</b>, Supabase checks the allowlist and that this apartment is the employee's today.",
-       wire: "POST /rest/v1/rpc/clean_details\nAuthorization: Bearer <same JWT>\n{ \"p_apartment_id\": \"apt-12\", \"p_date\": \"2026-12-07\" }"},
-      {from: "app", to: "sb", label: "outbox_store → PENDING", color: "violet", bend: 0.3, text: "The tap is stored as a <b>PENDING</b> row in <span class='mono'>clean_outbox</span>. A repeat tap is ignored.",
-       wire: "POST /rest/v1/rpc/outbox_store\n{ \"p_token\": <OUTBOX_RELAY_TOKEN>, \"p_row\": {…}, \"p_clean_time\": \"…\" }\n→ \"accepted\" | \"duplicate\"", why: "The relay token is checked against its SHA-256 in Supabase; the token itself is never stored there."},
-      {from: "app", to: "br", label: "202 accepted", color: "green", bend: 0.35, text: "The API answers 202 for a new clean (200 for a repeat), and the tile turns green.",
-       wire: "HTTP/1.1 202 Accepted\nCache-Control: no-store\n\n{ \"status\": \"accepted\" }"},
-      {from: "br", to: "wa", label: "wa.me link", color: "green", text: "The same tap opens <b>WhatsApp</b> with \"I have cleaned this place: …\" to the company number, so the employee can send photos.",
-       wire: "window.open('https://wa.me/39…?text=I%20have%20cleaned%20this%20place%3A%20Via%20Roma%205')", why: "The employee still has to press Send in WhatsApp."},
-      {from: "app", to: "sb", label: "every 15 s: relay", color: "amber", bend: -0.3, callout: "outbox replaces Kafka + RabbitMQ", text: "The scheduled <b>outbox relay</b> reads PENDING rows, updates the owner's feed, and marks them <b>RELAYED</b>.",
-       wire: "@Scheduled(fixedDelay = 15 s)\nrpc outbox_pending(p_token, p_limit)\n→ NotificationFeed.add(row)\nrpc outbox_mark_relayed(p_token, apartment, date, employee)"}
+      {from: "app", to: "app", callout: "JWT verified · date must be yesterday/today/tomorrow", carry: [],
+       text: "The JWT filter checks the token (JWKS). Then <span class='mono'>EmployeeService</span> checks the body: an apartment ID, and a date within one day of today (<span class='mono'>Europe/Rome</span>). Otherwise <b>400</b>.",
+       wire: "JwtFilter → VerifiedJwt(sub, email=maria.c@gmail.com)\noffset = days(today → date)   must be −1, 0 or +1"},
+      {from: "app", to: "sb", label: "clean_details(JWT)", color: "violet", carry: ["supabase:access JWT"],
+       text: "With the <b>user's JWT</b>, Supabase checks that this is an active employee and that this apartment is theirs on that date. It returns the row to store, or nothing (→ <b>403</b>).",
+       wire: "POST /rest/v1/rpc/clean_details\nAuthorization: Bearer <same JWT>\n{ \"p_apartment_id\": \"apt-12\", \"p_date\": \"2026-12-09\" }\n← { apartmentId, date, employeeId, employeeName, employeePhone, apartmentName }"},
+      {from: "app", to: "sb", label: "outbox_store(relay token) → PENDING", color: "amber", bend: 0.3, carry: ["you:OUTBOX_RELAY_TOKEN", "supabase:anon key"],
+       text: "The checked row is stored as <b>PENDING</b> in <span class='mono'>clean_outbox</span>. This call does <b>not</b> use the user's JWT: it uses the anon key plus <span class='mono'>OUTBOX_RELAY_TOKEN</span>, which Supabase checks against its stored SHA-256.",
+       wire: "POST /rest/v1/rpc/outbox_store\napikey: <anon key>     (no user JWT)\n{ \"p_token\": \"<OUTBOX_RELAY_TOKEN>\",\n  \"p_row\": { …from clean_details… },\n  \"p_clean_time\": \"14:05\" }\n→ relay_token_ok: sha256(p_token) = stored hash ✔\n→ INSERT … ON CONFLICT (apartment_id, date, employee_id) DO NOTHING\n← \"accepted\"  or  \"already-recorded\"",
+       why: "The relay token is our own secret for the outbox functions. Supabase stores only its hash, so a database leak does not leak the token."},
+      {from: "app", to: "br", label: "202 accepted / 200 already-recorded", color: "green", bend: 0.35, carry: [],
+       text: "The API answers <b>202</b> for a new clean, <b>200</b> for a repeat tap. The tile is already green.",
+       wire: "HTTP/1.1 202 Accepted\nCache-Control: no-store\n\n{ \"status\": \"accepted\" }\n\n(repeat) 200 { \"status\": \"already-recorded\" }"},
+      {from: "app", to: "sb", label: "every 15 s: outbox_pending", color: "amber", bend: -0.3, callout: "outbox replaces Kafka + RabbitMQ", carry: ["you:OUTBOX_RELAY_TOKEN"],
+       text: "The <b>outbox relay</b> wakes 20 s after start, then 15 s after each run finishes. It reads up to 20 PENDING rows, again with the relay token (no user JWT).",
+       wire: "@Scheduled(initialDelay = 20 s, fixedDelay = 15 s)\nPOST /rest/v1/rpc/outbox_pending\n{ \"p_token\": \"<OUTBOX_RELAY_TOKEN>\", \"p_limit\": 20 }"},
+      {from: "app", to: "app", callout: "NotificationFeed: newest 100, no duplicates", carry: [],
+       text: "Each row becomes a notice in an in-memory feed (the newest 100, de-duplicated) and a log line.",
+       wire: "\"Maria cleaned Via Roma 5 on 2026-12-09 at 14:05.\""},
+      {from: "app", to: "sb", label: "outbox_mark_relayed → RELAYED", color: "amber", bend: 0.15, carry: ["you:OUTBOX_RELAY_TOKEN"],
+       text: "The relay marks each row <b>RELAYED</b>. A crash between the feed and this call only repeats the notice, and the feed ignores repeats.",
+       wire: "POST /rest/v1/rpc/outbox_mark_relayed\n{ \"p_token\": …, \"p_apartment_id\": \"apt-12\", \"p_date\": \"2026-12-09\", \"p_employee_id\": \"emp-17\" }\n← true"},
+      {from: "own", to: "ng", label: "GET /api/notifications/latest", color: "green", bend: -0.2, carry: ["supabase:access JWT"],
+       text: "The owner side can read the feed (admins only; employees get 403), or read <span class='mono'>clean_outbox</span> directly through RLS.",
+       wire: "GET https://api.<domain>/api/notifications/latest\nAuthorization: Bearer <admin JWT>\n← [{ key, apartmentName, employeeName, date, cleanTime, message }]",
+       why: "The feed lives in memory: a restart empties it, but clean_outbox in Supabase keeps every tap."}
      ]},
 
     /* ---- tokens ---- */
-    {key: "tokens", name: "🎟️ JWT + Google-token handover",
-     intro: "Follow each <b>token</b>, not each request. Google's tokens stop at Supabase. The browser only ever holds Supabase's JWT and refresh token. The Spring Boot app holds only <b>public</b> keys.",
+    {key: "tokens", name: "🎟️ Every token, start to finish",
+     remember: "<b>Seven tokens in order: ① verifier → ② Google code → ③ ID token (+ ④ Google access token) → ⑤ Supabase code → ⑥ Supabase JWT → ⑦ refresh token.</b> Google's tokens stop at Supabase. The browser keeps ①, ⑥ and ⑦. The VM holds only public keys.",
+     intro: "Follow each <b>token</b>, not each request. The colour of a chip says who <b>made</b> it. The \"Who holds which key\" panel shows every box's pocket after each step.",
      diagram: {w: 980, h: 430,
       nodes: [
-        {id: "gg", x: 20, y: 30, w: 210, h: 90, label: "Google", icon: "🔐", color: "red", lines: ["makes: auth code,", "ID token, access token"]},
-        {id: "sa", x: 385, y: 30, w: 220, h: 106, label: "Supabase Auth", icon: "🪪", color: "violet", lines: ["keeps: client_secret", "signs: session JWT", "private key never leaves"]},
+        {id: "gg", x: 20, y: 30, w: 210, h: 90, label: "Google", icon: "🔐", color: "red", lines: ["makes: ② code,", "③ ID token, ④ access token"]},
+        {id: "sa", x: 385, y: 30, w: 220, h: 106, label: "Supabase Auth", icon: "🪪", color: "violet", lines: ["keeps: client secret", "makes: ⑤ code, ⑥ JWT, ⑦ refresh", "private key never leaves"]},
         {id: "jw", x: 760, y: 30, w: 200, h: 76, label: "JWKS endpoint", icon: "🔑", color: "slate", lines: ["public keys, by kid"]},
-        {id: "br", x: 20, y: 290, w: 210, h: 90, label: "Browser", icon: "📱", color: "blue", lines: ["holds: access JWT", "+ refresh token"]},
+        {id: "br", x: 20, y: 290, w: 210, h: 90, label: "Browser", icon: "📱", color: "blue", lines: ["makes: ① verifier", "holds: ⑥ JWT + ⑦ refresh"]},
         {id: "app", x: 385, y: 300, w: 220, h: 76, label: "Spring Boot (AWS)", icon: "☕", color: "blue", lines: ["holds: public keys only"]},
-        {id: "rest", x: 760, y: 290, w: 200, h: 90, label: "Supabase PostgREST", icon: "🗄️", color: "violet", lines: ["RLS reads auth.jwt()", "email + role"]}
+        {id: "rest", x: 760, y: 290, w: 200, h: 90, label: "Supabase PostgREST", icon: "🗄️", color: "violet", lines: ["checks ⑥ again", "RLS reads auth.jwt()"]}
+      ]},
+     start: {sa: ["google:client ID", "google:client secret", "supabase:private signing key"], jw: ["supabase:JWKS public key"]},
+     steps: [
+      {from: "br", to: "br", callout: "① code_verifier made in the browser", carry: [],
+       adds: {br: ["browser:① code_verifier"]},
+       text: "<b>Token ①: the PKCE code_verifier.</b> A random string made by supabase-js. Only its SHA-256 hash (the challenge) is sent in step 2.",
+       wire: "Type: random string · Lifetime: until the exchange · Never sent until step 8\nlocalStorage['arkatasks-auth-code-verifier']"},
+      {from: "br", to: "sa", label: "challenge = SHA-256(①)", color: "blue", carry: ["browser:code_challenge"],
+       adds: {sa: ["browser:code_challenge"]},
+       text: "The browser opens <span class='mono'>/authorize</span> with the <b>challenge</b>. Supabase remembers it for later.",
+       wire: "GET /auth/v1/authorize?provider=google&code_challenge=E9Mel…&code_challenge_method=s256"},
+      {from: "gg", to: "br", label: "② Google auth code", color: "red", carry: ["google:② Google code"],
+       text: "<b>Token ②: Google's authorization code.</b> After the Gmail login, Google hands it to the browser in a redirect. One use, a few minutes.",
+       wire: "Type: opaque string · Lifetime: minutes · Single use\n302 → https://<ref>.supabase.co/auth/v1/callback?code=4/0Ab…&state=…",
+       why: "Harmless on its own: only someone with the client secret can redeem it."},
+      {from: "br", to: "sa", label: "② → /callback", color: "red", carry: ["google:② Google code"],
+       adds: {sa: ["google:② Google code"]},
+       text: "The browser carries ② to the Supabase callback URL. That is all the browser does with it.",
+       wire: "GET https://<ref>.supabase.co/auth/v1/callback?code=4/0Ab…"},
+      {from: "sa", to: "gg", label: "② + client secret", color: "violet", bend: -0.15, carry: ["google:② Google code", "google:client secret"],
+       removes: {sa: ["② Google code"]},
+       text: "Supabase redeems ② with the <b>client secret</b>, server to server. The secret was made in Google Cloud Console, stored as a GitHub secret, and sent to Supabase Auth by the setup workflow. It is never in the repo or the browser.",
+       wire: "POST https://oauth2.googleapis.com/token\n  code=4/0Ab… client_id=… client_secret=•••• grant_type=authorization_code"},
+      {from: "gg", to: "sa", label: "③ ID token + ④ access token", color: "red", bend: -0.15, carry: ["google:③ Google ID token", "google:④ Google access token"],
+       adds: {sa: ["google:③ Google ID token", "google:④ Google access token"]},
+       text: "<b>Token ③: Google ID token</b> (a JWT signed by Google: who the user is). <b>Token ④: Google access token</b> (a pass for Google APIs). Supabase takes the verified email from ③.",
+       wire: "③ id_token payload:\n{ \"iss\": \"https://accounts.google.com\",\n  \"aud\": \"<id>.apps.googleusercontent.com\",\n  \"email\": \"maria.c@gmail.com\", \"email_verified\": true,\n  \"name\": \"Maria C\", \"exp\": … }\n④ access_token: ya29.… (about 1 h)",
+       why: "ArkaTasks never calls Google APIs, so ③ and ④ stop at Supabase."},
+      {from: "sa", to: "br", label: "⑤ Supabase auth code", color: "violet", carry: ["supabase:⑤ Supabase code"],
+       adds: {br: ["supabase:⑤ Supabase code"]},
+       text: "<b>Token ⑤: Supabase's own one-time code</b>, tied to the challenge. It comes back to the site in the URL.",
+       wire: "302 → https://dclean-arkatasks.pages.dev/?code=<uuid>\nType: one-time code · Lifetime: minutes · Useless without ①"},
+      {from: "br", to: "sa", label: "⑤ + ① → /token", color: "violet", bend: 0.15, carry: ["supabase:⑤ Supabase code", "browser:① code_verifier"],
+       removes: {br: ["⑤ Supabase code", "① code_verifier"], sa: ["code_challenge"]},
+       text: "The browser sends ⑤ <b>and</b> the verifier ①. Supabase checks <span class='mono'>SHA-256(①) = challenge</span>. Both are used up.",
+       wire: "POST /auth/v1/token?grant_type=pkce\n{ \"auth_code\": \"<⑤>\", \"code_verifier\": \"<①>\" }"},
+      {from: "sa", to: "br", label: "⑥ access JWT + ⑦ refresh", color: "violet", bend: -0.15, carry: ["supabase:⑥ access JWT", "supabase:⑦ refresh token"],
+       adds: {br: ["supabase:⑥ access JWT", "supabase:⑦ refresh token"]},
+       text: "<b>Token ⑥: Supabase access JWT</b>, signed with Supabase's private key (RS256 or ES256). <b>Token ⑦: refresh token</b>, opaque. Both go to <span class='mono'>localStorage['arkatasks-auth']</span>.",
+       wire: "⑥ header  { \"alg\": \"ES256\", \"kid\": \"a1b2…\", \"typ\": \"JWT\" }\n⑥ payload { \"iss\": \"https://<ref>.supabase.co/auth/v1\",\n            \"aud\": \"authenticated\", \"role\": \"authenticated\",\n            \"sub\": \"7f3c…uuid\", \"email\": \"maria.c@gmail.com\",\n            \"app_metadata\": { \"provider\": \"google\" },\n            \"exp\": <now + 3600> }\n⑦ refresh_token: short opaque string (not a JWT)",
+       why: "This is the handover: identity proven by Google becomes a token issued by Supabase."},
+      {from: "br", to: "app", label: "Authorization: Bearer ⑥", color: "green", carry: ["supabase:⑥ access JWT"],
+       text: "Every API call to AWS carries token ⑥ in the <span class='mono'>Authorization</span> header.",
+       wire: "POST /api/cleans\nAuthorization: Bearer eyJhbGciOiJFUzI1NiIs…"},
+      {from: "jw", to: "app", label: "public key for kid", color: "slate", bend: 0.15, carry: ["supabase:JWKS public key"],
+       adds: {app: ["supabase:JWKS public key"]},
+       text: "The app downloads Supabase's <b>public</b> keys (JWKS) at start and caches them. An unknown <span class='mono'>kid</span> triggers one refetch (key rotation). Symmetric (HS256) keys are ignored on purpose.",
+       wire: "GET https://<ref>.supabase.co/auth/v1/.well-known/jwks.json\n{ \"keys\": [ { \"kid\": \"a1b2…\", \"kty\": \"EC\", \"crv\": \"P-256\", \"alg\": \"ES256\", \"x\": \"…\", \"y\": \"…\" } ] }"},
+      {from: "app", to: "app", callout: "verify ⑥ with the public key", carry: [],
+       text: "The app verifies ⑥: signature, <span class='mono'>exp</span>, <span class='mono'>nbf</span>, <span class='mono'>iss</span>, <span class='mono'>aud</span>, <span class='mono'>role</span>, <span class='mono'>sub</span>. HS256 and <span class='mono'>none</span> are refused.",
+       wire: "verify(ES256, publicKey[kid], ⑥) → OK\nclaims: sub = 7f3c…, email = maria.c@gmail.com",
+       why: "With HS256, anyone holding the shared secret could forge tokens. With RS256/ES256 the VM can only check."},
+      {from: "app", to: "rest", label: "same ⑥ forwarded", color: "violet", carry: ["supabase:⑥ access JWT", "supabase:anon key"],
+       text: "The app forwards <b>the same token ⑥</b> to Supabase. PostgREST checks it again, and RLS and <span class='mono'>my_access()</span> see the real user. No service_role key exists on the VM.",
+       wire: "POST /rest/v1/rpc/clean_details\nAuthorization: Bearer <token ⑥, unchanged>\napikey: <anon key>"},
+      {from: "br", to: "sa", label: "⑦ near expiry → new ⑥ (+ new ⑦)", color: "violet", bend: 0.25, carry: ["supabase:⑦ refresh token"],
+       text: "Near expiry, supabase-js sends ⑦ by itself (<span class='mono'>autoRefreshToken: true</span>). Supabase looks it up in its database and issues a new ⑥, and a new ⑦ if rotation is on.",
+       wire: "POST /auth/v1/token?grant_type=refresh_token\n{ \"refresh_token\": \"<⑦>\" }\n← { access_token: <new ⑥>, refresh_token: <new ⑦> }",
+       why: "Sign-out or removal from the allowlist: the old ⑥ still works for up to an hour, but my_access() refuses at once."}
+     ]},
+
+    /* ---- where every key comes from ---- */
+    {key: "keys", name: "🗝️ Where every key comes from",
+     remember: "<b>Google makes the sign-in pair. Supabase makes the data keys. You make the deploy keys. GitHub stores them all. AWS only ever gets a public key.</b> Nothing secret is ever in the repo.",
+     intro: "Before anyone signs in, every key has to be made somewhere and carried to where it is used. Colour = who <b>made</b> it. Follow the chips: Google → GitHub → Supabase; Supabase → Cloudflare and GitHub → the VM; your laptop → GitHub and AWS.",
+     diagram: {w: 980, h: 560,
+      groups: [{x: 330, y: 150, w: 320, h: 250, label: "GitHub", sub: "Settings → Secrets and variables → Actions", color: "slate"}],
+      nodes: [
+        {id: "gcc", x: 20, y: 20, w: 200, h: 76, label: "Google Cloud Console", icon: "🔐", color: "red", lines: ["OAuth consent + web client"]},
+        {id: "sbd", x: 760, y: 20, w: 200, h: 76, label: "Supabase dashboard", icon: "🟣", color: "violet", lines: ["API keys · access tokens"]},
+        {id: "you", x: 390, y: 20, w: 200, h: 90, label: "You (laptop)", icon: "🧑‍💻", color: "blue", lines: ["ssh-keygen · random token", "aws configure"]},
+        {id: "ghs", x: 350, y: 196, w: 280, h: 76, label: "Secrets + variables", icon: "🔒", color: "slate", lines: ["encrypted · never printed in logs"]},
+        {id: "setup", x: 500, y: 300, w: 130, h: 84, label: "setup.yml", icon: "🧰", color: "violet", lines: ["manual run", "PAT only here"]},
+        {id: "dep", x: 350, y: 300, w: 130, h: 84, label: "deploy.yml", icon: "🚚", color: "slate", lines: ["on push", "+ GITHUB_TOKEN"]},
+        {id: "sau", x: 760, y: 170, w: 200, h: 106, label: "Supabase Auth + DB", icon: "🪪", color: "violet", lines: ["Google provider config", "relay token SHA-256", "private signing key"]},
+        {id: "cfp", x: 20, y: 170, w: 200, h: 90, label: "Cloudflare Pages", icon: "☁️", color: "amber", lines: ["build env NEXT_PUBLIC_*", "→ baked into the JS"]},
+        {id: "tf", x: 20, y: 330, w: 200, h: 90, label: "Terraform (laptop)", icon: "🏗️", color: "blue", lines: ["terraform.tfvars", "AWS credentials"]},
+        {id: "aws", x: 20, y: 460, w: 230, h: 84, label: "AWS", icon: "🟧", color: "amber", lines: ["key pair (public key only)", "EC2 → public IPv4"]},
+        {id: "ghcr", x: 390, y: 460, w: 200, h: 76, label: "GHCR", icon: "📦", color: "slate", lines: ["private app image"]},
+        {id: "vm", x: 760, y: 400, w: 200, h: 136, label: "EC2 VM", icon: "🖥️", color: "amber", lines: [".env (chmod 600)", "certs/ tls.crt · tls.key", "~deploy/.ssh/authorized_keys", "app: anon key + relay token"]}
       ]},
      steps: [
-      {from: "gg", to: "br", label: "① authorization code", color: "red", text: "<b>Token ①: the authorization code.</b> Google hands it to the browser in a redirect. One use, a few minutes.",
-       wire: "Type: opaque string · Lifetime: minutes · Single use\nGET …/auth/v1/callback?code=4/0Ab…&state=…", why: "Harmless on its own: only someone with the client secret can redeem it."},
-      {from: "br", to: "sa", label: "① code → callback", color: "red", text: "The browser carries code ① to the Supabase callback URL. That is all the browser does with it.",
-       wire: "GET https://<ref>.supabase.co/auth/v1/callback?code=4/0Ab…"},
-      {from: "sa", to: "gg", label: "① + client_secret", color: "violet", bend: -0.15, text: "Supabase redeems code ① with the <b>client secret</b>, server to server. The secret lives only in Supabase's vault — not in the repo, not in the browser.",
-       wire: "POST https://oauth2.googleapis.com/token\n  code=4/0Ab… client_id=… client_secret=•••• grant_type=authorization_code"},
-      {from: "gg", to: "sa", label: "② ID token + ③ access token", color: "red", bend: -0.15, text: "<b>Token ②: Google ID token</b> (a JWT signed by Google: who the user is). <b>Token ③: Google access token</b> (a pass for Google APIs). Supabase checks ② and takes the email.",
-       wire: "② id_token payload:\n{ \"iss\": \"https://accounts.google.com\",\n  \"aud\": \"<id>.apps.googleusercontent.com\",\n  \"email\": \"maria.c@gmail.com\", \"email_verified\": true,\n  \"name\": \"Maria C\", \"exp\": 1765104000 }\n③ access_token: ya29.… (about 1 h)", why: "ArkaTasks never calls Google APIs, so ② and ③ stop here. (Supabase may expose ③ to the browser as provider_token; this app ignores it.)"},
-      {from: "sa", to: "br", label: "④ session JWT + ⑤ refresh", color: "violet", text: "<b>Token ④: Supabase access JWT</b>, signed with Supabase's private key (RS256). <b>Token ⑤: refresh token</b>, opaque. Both go to <span class='mono'>localStorage['arkatasks-auth']</span>.",
-       wire: "④ header  { \"alg\": \"RS256\", \"kid\": \"a1b2…\", \"typ\": \"JWT\" }\n④ payload { \"iss\": \"https://<ref>.supabase.co/auth/v1\",\n            \"aud\": \"authenticated\", \"role\": \"authenticated\",\n            \"sub\": \"7f3c…uuid\", \"email\": \"maria.c@gmail.com\",\n            \"exp\": <now + 3600> }\n⑤ refresh_token: opaque string (not a JWT)", why: "This is the handover: identity proven by Google becomes a token issued by Supabase."},
-      {from: "br", to: "app", label: "Authorization: Bearer ④", color: "green", text: "Every API call to AWS carries token ④ in the <span class='mono'>Authorization</span> header.",
-       wire: "POST /api/cleans\nAuthorization: Bearer eyJhbGciOiJSUzI1NiIs…"},
-      {from: "jw", to: "app", label: "public key for kid", color: "slate", bend: 0.15, text: "The app fetched Supabase's <b>public</b> keys once (JWKS) and caches them. An unknown <span class='mono'>kid</span> triggers one refetch (key rotation).",
-       wire: "GET https://<ref>.supabase.co/auth/v1/.well-known/jwks.json\n{ \"keys\": [ { \"kid\": \"a1b2…\", \"kty\": \"RSA\", \"alg\": \"RS256\", \"n\": \"…\", \"e\": \"AQAB\" } ] }"},
-      {from: "app", to: "app", callout: "verify ④ with the public key", text: "The app verifies ④: signature, <span class='mono'>exp</span>, <span class='mono'>nbf</span>, <span class='mono'>iss</span>, <span class='mono'>aud</span>, <span class='mono'>role</span>. HS256 and <span class='mono'>none</span> are refused.",
-       wire: "verify(RS256, publicKey[kid], token④) → OK\nclaims: email = maria.c@gmail.com", why: "With HS256, anyone holding the shared secret could forge tokens. With RS256 the VM can only check."},
-      {from: "app", to: "rest", label: "same ④ forwarded", color: "violet", text: "The app forwards <b>the same token ④</b> to Supabase. RLS and <span class='mono'>my_access()</span> see the real user. No service_role key exists on the VM.",
-       wire: "POST /rest/v1/rpc/clean_details\nAuthorization: Bearer <token ④, unchanged>\napikey: <anon key>"},
-      {from: "br", to: "sa", label: "⑤ near expiry → new ④", color: "violet", bend: 0.2, text: "Near expiry, supabase-js sends refresh token ⑤ (<span class='mono'>autoRefreshToken: true</span>). Supabase looks it up in its database and issues a new ④ (and a new ⑤ if rotation is on).",
-       wire: "POST /auth/v1/token?grant_type=refresh_token\n{ \"refresh_token\": \"v1.Mx…\" }\n← { access_token: <new ④>, refresh_token: <new ⑤> }"}
+      {from: "gcc", to: "you", label: "client ID + client secret", color: "red", carry: ["google:client ID", "google:client secret"],
+       adds: {you: ["google:client ID", "google:client secret"]},
+       text: "In <b>Google Cloud Console</b> (project <i>Apartment Notifications</i>): consent screen first, then an OAuth <b>web client</b> with the redirect URI <span class='mono'>https://&lt;ref&gt;.supabase.co/auth/v1/callback</span>. Google shows the client ID and secret.",
+       wire: "client_id     = 1234…-abc.apps.googleusercontent.com   (public name tag)\nclient_secret = GOCSPX-…                                (private password)"},
+      {from: "sbd", to: "you", label: "URL + anon key + access token", color: "violet", bend: -0.1, carry: ["supabase:project URL", "supabase:anon key", "supabase:Supabase PAT"],
+       adds: {you: ["supabase:project URL", "supabase:anon key", "supabase:Supabase PAT"]},
+       text: "From the <b>Supabase dashboard</b>: the project URL and the <b>public anon key</b> (Project Settings → API Keys), and a <b>personal access token</b> (Account → Access Tokens) for the Management API.",
+       wire: "SUPABASE_URL          = https://<ref>.supabase.co\nSUPABASE_ANON_KEY     = eyJ… (role: anon)  or  sb_publishable_…\nSUPABASE_ACCESS_TOKEN = sbp_…   (shown once; 90-day expiry)",
+       why: "Never copy the service_role / sb_secret_ key. The workflow and the app both refuse it."},
+      {from: "you", to: "you", callout: "you make: relay token · SSH key pair · GitHub PAT", carry: [],
+       adds: {you: ["you:OUTBOX_RELAY_TOKEN", "you:SSH private key", "you:SSH public key", "github:GH_TOKEN (PAT)"]},
+       text: "On your laptop you make the <b>deploy keys</b>: a random relay token, an ed25519 SSH key pair, and (in GitHub settings) a token that can read packages.",
+       wire: "openssl rand -base64 48 | tr -d '/+=' | cut -c1-48   → OUTBOX_RELAY_TOKEN\nssh-keygen -t ed25519 -f arkatasks_deploy -C deploy@arkatasks\n  arkatasks_deploy      → private half\n  arkatasks_deploy.pub  → public half\nGitHub → Settings → Developer settings → token (read:packages) → GH_TOKEN"},
+      {from: "you", to: "ghs", label: "store as secrets + 1 variable", color: "slate", carry: ["google:client secret", "supabase:anon key", "you:SSH private key"],
+       adds: {ghs: ["google:GOOGLE_OAUTH_CLIENT_ID", "google:GOOGLE_OAUTH_CLIENT_SECRET", "supabase:SUPABASE_URL", "supabase:SUPABASE_ANON_KEY", "supabase:SUPABASE_ACCESS_TOKEN", "you:OUTBOX_RELAY_TOKEN", "you:SSH_PRIVATE_KEY", "github:GH_TOKEN", "you:VM_USER = deploy", "you:var CORS_ALLOW_ORIGIN"]},
+       text: "Everything goes into <b>GitHub Secrets</b>. <span class='mono'>CORS_ALLOW_ORIGIN</span> (the Cloudflare Pages URL) is a <b>variable</b>, not a secret.",
+       wire: "Secrets: GOOGLE_OAUTH_CLIENT_ID  GOOGLE_OAUTH_CLIENT_SECRET\n         SUPABASE_URL  SUPABASE_ANON_KEY  SUPABASE_ACCESS_TOKEN\n         OUTBOX_RELAY_TOKEN  SSH_PRIVATE_KEY  GH_TOKEN  VM_USER\n         (VM_HOST comes later, from Terraform)\nVariable: CORS_ALLOW_ORIGIN = https://dclean-arkatasks.pages.dev"},
+      {from: "ghs", to: "setup", label: "PAT + Google pair + relay token", color: "violet", carry: ["supabase:Supabase PAT", "google:client secret", "you:OUTBOX_RELAY_TOKEN"],
+       text: "You click <b>Run workflow</b> on <span class='mono'>supabase-setup.yml</span>. It reads the Supabase access token, the Google client ID + secret, the URL, the relay token and <span class='mono'>CORS_ALLOW_ORIGIN</span> (as <span class='mono'>SITE_URL</span>).",
+       wire: "env:\n  SUPABASE_ACCESS_TOKEN  GOOGLE_OAUTH_CLIENT_ID  GOOGLE_OAUTH_CLIENT_SECRET\n  SUPABASE_URL  OUTBOX_RELAY_TOKEN\n  SITE_URL = vars.CORS_ALLOW_ORIGIN"},
+      {from: "setup", to: "sau", label: "Management API (Bearer PAT)", color: "violet", carry: ["google:client secret", "you:SHA-256(relay token)"],
+       adds: {sau: ["google:client ID", "google:client secret", "you:SHA-256 of relay token", "you:site_url + allow-list"]},
+       text: "With the PAT it calls the Supabase <b>Management API</b>: runs <span class='mono'>schema.sql</span>, stores the <b>SHA-256</b> of the relay token (never the token), and turns on Google with the client ID + secret.",
+       wire: "POST https://api.supabase.com/v1/projects/<ref>/database/query   (schema.sql)\nUPDATE app_private.settings SET outbox_relay_token_sha256 = '<sha256>'\nPATCH https://api.supabase.com/v1/projects/<ref>/config/auth\n  { external_google_enabled: true,\n    external_google_client_id: <id>, external_google_secret: <secret>,\n    external_email_enabled: false, external_phone_enabled: false,\n    external_anonymous_users_enabled: false,\n    site_url: <Pages URL>, uri_allow_list: <Pages URL>/** }",
+       why: "The PAT is used only here, in GitHub Actions. It never goes to the VM or the browser."},
+      {from: "sau", to: "sau", callout: "Supabase's private key signs JWTs · public half at JWKS", carry: [],
+       adds: {sau: ["supabase:private signing key", "supabase:JWKS public key"]},
+       text: "Supabase itself holds the <b>private signing key</b> (RSA or EC P-256). The setup workflow checks that the JWKS publishes at least one RSA/EC key, because the app refuses HS256.",
+       wire: "GET https://<ref>.supabase.co/auth/v1/.well-known/jwks.json\n→ keys with kty RSA or EC ≥ 1   (else: Project Settings → JWT Keys → rotate)"},
+      {from: "you", to: "cfp", label: "NEXT_PUBLIC_* build env", color: "amber", carry: ["supabase:project URL", "supabase:anon key"],
+       adds: {cfp: ["supabase:NEXT_PUBLIC_SUPABASE_URL", "supabase:NEXT_PUBLIC_SUPABASE_ANON_KEY", "you:NEXT_PUBLIC_API_BASE_URL"]},
+       text: "In <b>Cloudflare Pages</b> build settings you set three <b>public</b> values. <span class='mono'>next build</span> bakes them into the JS that every browser downloads.",
+       wire: "NEXT_PUBLIC_SUPABASE_URL      = https://<ref>.supabase.co\nNEXT_PUBLIC_SUPABASE_ANON_KEY = eyJ… (anon)\nNEXT_PUBLIC_API_BASE_URL      = https://api.<domain>",
+       why: "Anything named NEXT_PUBLIC_ is visible to every visitor. That is why only public values go here."},
+      {from: "you", to: "tf", label: "AWS credentials + public SSH key", color: "blue", carry: ["you:AWS access key", "you:SSH public key"],
+       adds: {tf: ["you:AWS access key", "you:SSH public key"]},
+       text: "Terraform runs on your laptop. <span class='mono'>aws configure</span> (or SSO) gives it your <b>AWS credentials</b>. <span class='mono'>terraform.tfvars</span> (git-ignored) holds the <b>public</b> SSH key.",
+       wire: "aws configure          # access key ID + secret, stay on your laptop\nterraform.tfvars:\n  region                = \"us-east-1\"\n  os                    = \"ubuntu\"\n  deploy_ssh_public_key = \"ssh-ed25519 AAAA… deploy@arkatasks\""},
+      {from: "tf", to: "aws", label: "terraform apply", color: "amber", carry: ["you:SSH public key"],
+       adds: {aws: ["you:key pair (public key)", "aws:public IPv4"], tf: ["aws:output vm_external_ip"]},
+       text: "AWS receives only the <b>public</b> key (key pair <span class='mono'>arkatasks-lite-deploy</span>). EC2 user data puts it in <span class='mono'>~deploy/.ssh/authorized_keys</span>. The VM has <b>no IAM role</b>, so it holds no AWS credentials.",
+       wire: "aws_key_pair.deploy   = public key\naws_instance.lite     = t3.micro · IMDSv2 · no IAM role\nuser data → useradd deploy + authorized_keys + sudo\noutput vm_external_ip = <EC2 public IPv4>"},
+      {from: "tf", to: "ghs", label: "copy vm_external_ip → VM_HOST", color: "amber", ports: ["r", "l"], carry: ["aws:public IPv4"],
+       adds: {ghs: ["aws:VM_HOST"]},
+       text: "Terraform prints <span class='mono'>vm_external_ip</span> on your laptop. You copy it into the GitHub secret <b>VM_HOST</b>. A stop + start (or a rebuild) gives a new IP, so update it again.",
+       wire: "VM_HOST = <EC2 public IPv4>"},
+      {from: "ghs", to: "dep", label: "deploy reads its secrets", color: "slate", carry: ["you:SSH private key", "github:GH_TOKEN", "you:OUTBOX_RELAY_TOKEN"],
+       adds: {dep: ["you:SSH private key (temp)", "github:GITHUB_TOKEN (auto)"]},
+       text: "A push to <span class='mono'>light</span> runs <span class='mono'>deploy-lite.yml</span>. GitHub also gives the run an automatic <span class='mono'>GITHUB_TOKEN</span> (packages: write) to push the image.",
+       wire: "SSH_PRIVATE_KEY VM_HOST VM_USER GH_TOKEN\nSUPABASE_URL SUPABASE_ANON_KEY OUTBOX_RELAY_TOKEN\noptional: VM_SSH_KNOWN_HOSTS TLS_CERT_PEM TLS_KEY_PEM\nvars.CORS_ALLOW_ORIGIN   ·   secrets.GITHUB_TOKEN (automatic)"},
+      {from: "dep", to: "ghcr", label: "push image (GITHUB_TOKEN)", color: "slate", carry: ["github:GITHUB_TOKEN"],
+       text: "The image job logs in to GHCR with the automatic <span class='mono'>GITHUB_TOKEN</span> and pushes the linux/amd64 image.",
+       wire: "docker/login-action: registry ghcr.io, password: secrets.GITHUB_TOKEN\npush ghcr.io/<owner>/arkatasks-lite-app:<commit sha>"},
+      {from: "dep", to: "vm", label: "SSH (private key) → .env 600", color: "blue", bend: 0.3, carry: ["you:SSH private key", "supabase:anon key", "you:OUTBOX_RELAY_TOKEN"],
+       adds: {vm: ["supabase:SUPABASE_URL", "supabase:SUPABASE_ANON_KEY", "you:OUTBOX_RELAY_TOKEN", "you:CORS_ALLOW_ORIGIN", "cloudflare:TLS cert (or self-signed)"]},
+       text: "SSH works because the private key in GitHub matches the public key AWS put on the VM. The run writes <span class='mono'>.env</span> through SSH stdin with <b>chmod 600</b>, plus the TLS files if set.",
+       wire: "ssh -i ~/.ssh/id_deploy deploy@$VM_HOST\n/opt/arkatasks/.env (600):\n  IMAGE=ghcr.io/…:sha\n  SUPABASE_URL=…  SUPABASE_ANON_KEY=…  OUTBOX_RELAY_TOKEN=…\n  CORS_ALLOW_ORIGIN=…  TLS_CERT_DIR=/opt/arkatasks/certs",
+       why: "If the private key does not match the VM's public key, scp fails with \"Connection closed\". That was our first deploy error."},
+      {from: "ghcr", to: "vm", label: "pull (GH_TOKEN on stdin)", color: "slate", carry: ["github:GH_TOKEN"],
+       text: "On the VM, <span class='mono'>vm-deploy.sh</span> logs in to GHCR with <span class='mono'>GH_TOKEN</span> read from SSH stdin, pulls, and logs out when it ends. The token is never written to disk.",
+       wire: "printf '%s' \"$GH_TOKEN\" | docker login ghcr.io --password-stdin\ndocker compose pull --quiet\ntrap 'docker logout ghcr.io' EXIT"},
+      {from: "dep", to: "dep", callout: "rm -rf ~/.ssh — key wiped from the runner", carry: [],
+       removes: {dep: ["SSH private key (temp)"]},
+       text: "The last step always removes the SSH key from the GitHub runner, even if the deploy failed.",
+       wire: "- name: Remove the SSH key\n  if: always()\n  run: rm -rf ~/.ssh"},
+      {from: "vm", to: "sau", label: "app: anon key + relay token · JWKS", color: "violet", carry: ["supabase:anon key", "you:OUTBOX_RELAY_TOKEN"],
+       adds: {vm: ["supabase:JWKS public key"]},
+       text: "At start the app loads the JWKS <b>public</b> key. It then talks to Supabase with the anon key, plus either the user's JWT or the relay token. It refuses to start if the anon key is a service_role / sb_secret_ key.",
+       wire: "SupabaseSettings: URL must be https://<20-char ref>.supabase.co\n                  anon key must have role anon (or sb_publishable_)\n                  relay token ≥ 32 characters\n→ else the app stops at startup"}
      ]},
 
     /* ---- deploy pipeline ---- */
     {key: "deploy", name: "🚀 Deployment pipeline",
+     remember: "<b>Test → check secrets → build amd64 image → GHCR → SSH → bootstrap → .env 600 → pull → app healthy → nginx → public check → wipe key.</b>",
      intro: "A push to <span class='mono'>light</span> runs <span class='mono'>.github/workflows/deploy-lite.yml</span>: test, check secrets, build the amd64 image, push to GHCR, then SSH into the EC2 VM and start the two containers. Cloudflare Pages builds the front end on its own.",
      diagram: {w: 980, h: 440,
       nodes: [
@@ -957,96 +1211,145 @@ const CFG = {
         {id: "cf", x: 20, y: 200, w: 180, h: 76, label: "Cloudflare Pages", icon: "☁️", color: "amber", dash: true, lines: ["builds out/ itself"]}
       ]},
      steps: [
-      {from: "dev", to: "gh", label: "git push", text: "You push to <span class='mono'>light</span> (or press <b>Run workflow</b>).",
+      {from: "dev", to: "gh", label: "git push", carry: [],
+       text: "You push to <span class='mono'>light</span> (or press <b>Run workflow</b>). Only one deploy runs at a time (<span class='mono'>concurrency: deploy-lite</span>).",
        wire: "git push origin light\n# after a failure: Actions → Deploy Lite → Run workflow (not Re-run: Re-run replays the old commit)"},
-      {from: "gh", to: "ver", label: "Deploy Lite starts", color: "green", text: "<b>verify</b>: Java tests, front-end lint + static build, compose file check, shellcheck.",
+      {from: "gh", to: "ver", label: "Deploy Lite starts", color: "green", carry: [],
+       text: "<b>verify</b>: Java tests, front-end lint + static build, compose file check, shellcheck.",
        wire: "mvn -B -ntp verify\nnpm ci && npm run lint && npm run build && test -f out/index.html\ndocker compose config --services | wc -l   # must be 2\nshellcheck deploy/*.sh"},
-      {from: "gh", to: "sec", label: "in parallel", color: "red", text: "<b>secrets</b>: every required secret is set and not <span class='mono'>pending</span>; VM_HOST looks like the EC2 IP; the anon key is not a service_role key; the SSH key parses; GH_TOKEN works.",
-       wire: "SSH_PRIVATE_KEY VM_HOST VM_USER GH_TOKEN\nSUPABASE_URL SUPABASE_ANON_KEY OUTBOX_RELAY_TOKEN\n→ all non-empty, not 'pending'"},
-      {from: "ver", to: "img", label: "both green", color: "amber", text: "<b>image</b> (needs verify + secrets): builds the multi-stage Dockerfile for <b>linux/amd64</b> — the x86 t3.micro's architecture.",
-       wire: "docker/build-push-action\n  platforms: linux/amd64\n  cache: GitHub Actions cache", why: "This is why the VM must be x86: there is no ARM image for a t4g."},
-      {from: "img", to: "ghcr", label: "push :<commit sha>", color: "slate", text: "The image is pushed to GitHub Container Registry, tagged with the commit SHA.",
-       wire: "ghcr.io/<owner>/arkatasks-lite-app:26ae5dd…"},
-      {from: "img", to: "dep", label: "needs: image", color: "blue", text: "<b>deploy</b> starts in the <span class='mono'>production</span> environment and writes the SSH config from secrets.",
-       wire: "Host vm\n  HostName $VM_HOST      # EC2 public IPv4\n  User deploy            # VM_USER\n  IdentityFile ~/.ssh/id_deploy\n  StrictHostKeyChecking accept-new (or pinned)"},
-      {from: "dep", to: "vm", label: "SSH :22 · bootstrap", color: "blue", text: "Over SSH (port 22 in the security group), it copies <span class='mono'>vm-bootstrap.sh</span> and runs it with sudo. It is idempotent: swap, Docker, folders already exist after the first run.",
-       wire: "scp deploy/vm-bootstrap.sh vm:/tmp/\nssh vm 'sudo bash /tmp/arkatasks-bootstrap.sh \"$(id -un)\"'"},
-      {from: "dep", to: "vm", label: "bundle + .env (600)", color: "amber", bend: 0.2, text: "It streams the bundle to <span class='mono'>/opt/arkatasks</span> and writes <span class='mono'>.env</span> from secrets through SSH stdin, then <b>chmod 600</b>.",
-       wire: "tar compose + nginx/ + deploy/vm-deploy.sh | ssh vm 'tar -C /opt/arkatasks -xzf -'\nIMAGE=ghcr.io/…:sha\nSUPABASE_URL=https://<ref>.supabase.co\nSUPABASE_ANON_KEY=…   OUTBOX_RELAY_TOKEN=…\nCORS_ALLOW_ORIGIN=https://dclean-arkatasks.pages.dev"},
-      {from: "ghcr", to: "vm", label: "docker compose pull", color: "slate", bend: -0.1, text: "On the VM, <span class='mono'>vm-deploy.sh</span> logs in to GHCR with GH_TOKEN (passed on stdin, never written to disk), pulls, then logs out.",
-       wire: "printf '%s' \"$GH_TOKEN\" | docker login ghcr.io --password-stdin\ndocker compose pull --quiet\ntrap 'docker logout ghcr.io' EXIT"},
-      {from: "vm", to: "vm", callout: "app healthy → nginx starts", text: "<span class='mono'>docker compose up -d --wait</span>: the app's health check must pass before Nginx starts. Then a local HTTPS health loop.",
-       wire: "docker compose up -d --remove-orphans --wait --wait-timeout 300\ncurl -fsk https://127.0.0.1/actuator/health   # up to 20 tries"},
-      {from: "pub", to: "vm", label: "curl :80 and :443", color: "green", text: "From the GitHub runner, over the internet: this proves the security group really lets 80 and 443 in.",
+      {from: "gh", to: "sec", label: "in parallel", color: "red", carry: ["you:SSH private key", "github:GH_TOKEN", "supabase:anon key"],
+       text: "<b>secrets</b>: every required secret is set and not <span class='mono'>pending</span>; <span class='mono'>VM_USER</span> is a valid Linux name; the relay token is 32+ safe characters; the anon key is not a service_role key; the SSH key parses; <span class='mono'>GH_TOKEN</span> is accepted by the GitHub API.",
+       wire: "SSH_PRIVATE_KEY VM_HOST VM_USER GH_TOKEN\nSUPABASE_URL SUPABASE_ANON_KEY OUTBOX_RELAY_TOKEN → non-empty, not 'pending'\npython3 deploy/check-supabase-keys.py   # role must be anon\nssh-keygen -y -f /dev/stdin              # key parses\ncurl -H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/user"},
+      {from: "ver", to: "img", label: "both green", color: "amber", carry: ["github:GITHUB_TOKEN"],
+       text: "<b>image</b> (needs verify + secrets): builds the multi-stage Dockerfile for <b>linux/amd64</b>, the x86 t3.micro's architecture. It logs in to GHCR with the automatic <span class='mono'>GITHUB_TOKEN</span>.",
+       wire: "docker/login-action  password: secrets.GITHUB_TOKEN   (permissions: packages: write)\ndocker/build-push-action\n  platforms: linux/amd64\n  cache: GitHub Actions cache",
+       why: "This is why the VM must be x86: there is no ARM image for a t4g."},
+      {from: "img", to: "ghcr", label: "push :<commit sha>", color: "slate", carry: [],
+       text: "The image is pushed to GitHub Container Registry, tagged with the full commit SHA.",
+       wire: "ghcr.io/<owner, lower case>/arkatasks-lite-app:<40-char sha>"},
+      {from: "img", to: "dep", label: "needs: image", color: "blue", carry: ["you:SSH private key"],
+       adds: {dep: ["you:SSH private key (temp)"]},
+       text: "<b>deploy</b> starts in the <span class='mono'>production</span> environment and writes the SSH key and config from secrets.",
+       wire: "~/.ssh/id_deploy (600) ← SSH_PRIVATE_KEY\nHost vm\n  HostName $VM_HOST      # EC2 public IPv4\n  User deploy            # VM_USER\n  IdentityFile ~/.ssh/id_deploy\n  StrictHostKeyChecking yes (VM_SSH_KNOWN_HOSTS set) or accept-new"},
+      {from: "dep", to: "vm", label: "SSH :22 · bootstrap", color: "blue", carry: ["you:SSH private key"],
+       text: "Over SSH (port 22 in the security group), it copies <span class='mono'>vm-bootstrap.sh</span> and runs it with sudo. It is idempotent: swap, Docker and folders already exist after the first run.",
+       wire: "scp deploy/vm-bootstrap.sh vm:/tmp/arkatasks-bootstrap.sh\nssh vm 'sudo bash /tmp/arkatasks-bootstrap.sh \"$(id -un)\"'",
+       why: "\"scp: Connection closed\" here means SSH_PRIVATE_KEY does not match the VM's public key."},
+      {from: "dep", to: "vm", label: "bundle + .env (600)", color: "amber", bend: 0.2, carry: ["supabase:anon key", "you:OUTBOX_RELAY_TOKEN"],
+       adds: {vm: ["supabase:SUPABASE_ANON_KEY", "you:OUTBOX_RELAY_TOKEN"]},
+       text: "It streams the bundle to <span class='mono'>/opt/arkatasks</span> and writes <span class='mono'>.env</span> from secrets through SSH stdin, then <b>chmod 600</b>. TLS files are written only if both PEM secrets are set.",
+       wire: "tar docker-compose.yml nginx/ deploy/vm-deploy.sh | ssh vm 'tar -C /opt/arkatasks -xzf -'\nIMAGE=ghcr.io/…:sha\nSUPABASE_URL=https://<ref>.supabase.co\nSUPABASE_ANON_KEY=…   OUTBOX_RELAY_TOKEN=…\nCORS_ALLOW_ORIGIN=<vars.CORS_ALLOW_ORIGIN or *>\nTLS_CERT_DIR=/opt/arkatasks/certs"},
+      {from: "ghcr", to: "vm", label: "docker compose pull", color: "slate", bend: -0.1, carry: ["github:GH_TOKEN"],
+       text: "On the VM, <span class='mono'>vm-deploy.sh</span> makes a self-signed certificate if none exists, logs in to GHCR with <span class='mono'>GH_TOKEN</span> (passed on stdin, never written to disk), pulls, and logs out at the end.",
+       wire: "[ -s certs/tls.crt ] || openssl req -x509 … -days 825 -subj /CN=arkatasks-api\nprintf '%s' \"$GH_TOKEN\" | docker login ghcr.io --password-stdin\ndocker compose pull --quiet\ntrap 'docker logout ghcr.io' EXIT"},
+      {from: "vm", to: "vm", callout: "app healthy → nginx starts", carry: [],
+       text: "<span class='mono'>docker compose up -d --wait</span>: the app's health check must pass before Nginx starts. Then a local HTTPS health loop, and images older than 7 days are pruned.",
+       wire: "docker compose up -d --remove-orphans --wait --wait-timeout 300\ncurl -fsk https://127.0.0.1/actuator/health   # up to 20 tries, 3 s apart\ndocker image prune -f --filter until=168h"},
+      {from: "pub", to: "vm", label: "curl :80 and :443", color: "green", carry: [],
+       text: "From the GitHub runner, over the internet: this proves the security group really lets 80 and 443 in.",
        wire: "curl -fsS  http://$VM_HOST/nginx-health\ncurl -fsSk https://$VM_HOST/actuator/health"},
-      {from: "gh", to: "cf", label: "Pages build (separate)", color: "amber", text: "Separately, Cloudflare Pages notices the push and builds <span class='mono'>out/</span>. It is not part of this workflow and never touches AWS.",
+      {from: "dep", to: "dep", callout: "always: rm -rf ~/.ssh", carry: [],
+       removes: {dep: ["SSH private key (temp)"]},
+       text: "The SSH key is removed from the runner, even when an earlier step failed.",
+       wire: "- name: Remove the SSH key\n  if: always()\n  run: rm -rf ~/.ssh"},
+      {from: "gh", to: "cf", label: "Pages build (separate)", color: "amber", carry: ["supabase:anon key"],
+       text: "Separately, Cloudflare Pages notices the push and builds <span class='mono'>out/</span> with its own <span class='mono'>NEXT_PUBLIC_*</span> values. It is not part of this workflow and never touches AWS.",
        wire: "npm run build → out/ → Cloudflare CDN"}
      ]},
 
     /* ---- terraform ---- */
     {key: "terraform", name: "🏗️ Create the VM (Terraform)",
-     intro: "One time, from your laptop. Terraform reads <span class='mono'>terraform.tfvars</span>, asks the AWS API for the pieces, and prints the IP you copy into <span class='mono'>VM_HOST</span>.",
+     remember: "<b>tfvars + your AWS login → AWS API → AMI, security group, key pair, EC2 → first boot makes the deploy user → output IP → VM_HOST.</b>",
+     intro: "One time (or after a <span class='mono'>terraform destroy</span>), from your laptop. Terraform reads <span class='mono'>terraform.tfvars</span>, asks the AWS API for the pieces, and prints the IP you copy into <span class='mono'>VM_HOST</span>.",
      diagram: {w: 980, h: 440,
       nodes: [
         {id: "tfv", x: 20, y: 30, w: 200, h: 90, label: "terraform.tfvars", icon: "📝", color: "slate", lines: ["region · os", "deploy_ssh_public_key"]},
         {id: "lap", x: 20, y: 180, w: 200, h: 90, label: "Your laptop", icon: "💻", color: "blue", lines: ["terraform apply", "aws configure"]},
         {id: "api", x: 290, y: 180, w: 180, h: 90, label: "AWS EC2 API", icon: "☁️", color: "amber", lines: ["us-east-1", "HTTPS, your creds"]},
-        {id: "ami", x: 540, y: 20, w: 200, h: 76, label: "AMI lookup", icon: "💿", color: "slate", lines: ["debian-12-amd64 · x86_64"]},
+        {id: "ami", x: 540, y: 20, w: 200, h: 76, label: "AMI lookup", icon: "💿", color: "slate", lines: ["Ubuntu 24.04 / Debian 12", "x86_64 only"]},
         {id: "sg", x: 540, y: 120, w: 200, h: 76, label: "Security group", icon: "🧱", color: "red", lines: ["in 80 · 443 · 22"]},
         {id: "kp", x: 540, y: 220, w: 200, h: 64, label: "Key pair", icon: "🔑", color: "slate", lines: ["your public key"]},
-        {id: "ec2", x: 790, y: 120, w: 180, h: 106, label: "EC2 t3.micro", icon: "🖥️", color: "amber", lines: ["gp3 30 GB, encrypted", "credits: standard", "IMDSv2"]},
+        {id: "ec2", x: 790, y: 120, w: 180, h: 106, label: "EC2 t3.micro", icon: "🖥️", color: "amber", lines: ["gp3 30 GB, encrypted", "credits: standard", "IMDSv2 · no IAM role"]},
         {id: "ud", x: 790, y: 300, w: 180, h: 106, label: "User data", icon: "📜", color: "amber", lines: ["create deploy user", "swap · Docker", "/opt/arkatasks"]},
-        {id: "out", x: 540, y: 330, w: 220, h: 76, label: "Outputs", icon: "📤", color: "green", lines: ["vm_external_ip = 3.x.x.x"]},
-        {id: "sec", x: 290, y: 330, w: 200, h: 76, label: "GitHub secret", icon: "🔒", color: "violet", lines: ["VM_HOST = 3.x.x.x"]}
+        {id: "out", x: 540, y: 330, w: 220, h: 76, label: "Outputs", icon: "📤", color: "green", lines: ["vm_external_ip = <IPv4>"]},
+        {id: "sec", x: 290, y: 330, w: 200, h: 76, label: "GitHub secret", icon: "🔒", color: "violet", lines: ["VM_HOST = <IPv4>"]}
       ]},
+     start: {lap: ["you:AWS access key"], tfv: ["you:SSH public key"]},
      steps: [
-      {from: "tfv", to: "lap", label: "variables", color: "slate", text: "Copy <span class='mono'>terraform.tfvars.example</span> to <span class='mono'>terraform.tfvars</span> and paste the deploy <b>public</b> key. (The file is git-ignored.)",
-       wire: "region                = \"us-east-1\"\nos                    = \"debian\"\ndeploy_user           = \"deploy\"\ndeploy_ssh_public_key = \"ssh-ed25519 AAAA… deploy@arkatasks\"\nbudget_alert_email    = \"\""},
-      {from: "lap", to: "api", label: "terraform apply", color: "blue", text: "Terraform calls the AWS API with your credentials from <span class='mono'>aws configure</span>.",
+      {from: "tfv", to: "lap", label: "variables", color: "slate", carry: ["you:SSH public key"],
+       text: "Copy <span class='mono'>terraform.tfvars.example</span> to <span class='mono'>terraform.tfvars</span> and paste the deploy <b>public</b> key. The file is git-ignored; do not delete it, it is needed for every later apply or destroy.",
+       wire: "region                = \"us-east-1\"\nos                    = \"ubuntu\"   # our run: the Debian lookup found no image\ndeploy_user           = \"deploy\"\ndeploy_ssh_public_key = \"ssh-ed25519 AAAA… deploy@arkatasks\"\nbudget_alert_email    = \"\"",
+       why: "The repo default is os = \"debian\". In our account that AMI lookup returned nothing, so we set os = \"ubuntu\"."},
+      {from: "lap", to: "api", label: "terraform apply", color: "blue", carry: ["you:AWS access key"],
+       text: "Terraform calls the AWS API with your credentials from <span class='mono'>aws configure</span>. They stay on your laptop and are never put on the VM or in GitHub.",
        wire: "terraform init     # downloads the hashicorp/aws provider\nterraform plan     # shows what will be created\nterraform apply    # type yes"},
-      {from: "api", to: "ami", label: "newest x86_64 image", color: "slate", text: "It looks up the newest official <b>Debian 12 amd64</b> AMI (owner 136693411417). A precondition refuses anything that is not x86_64.",
-       wire: "data \"aws_ami\" \"os\" {\n  owners = [\"136693411417\"]\n  filter { name = \"name\"         values = [\"debian-12-amd64-*\"] }\n  filter { name = \"architecture\" values = [\"x86_64\"] }\n}"},
-      {from: "api", to: "sg", label: "create firewall", color: "red", text: "One security group in the default VPC: 80 and 443 for the API, 22 for SSH deploys. All outbound allowed.",
-       wire: "ingress 80/tcp  from api_source_ranges\ningress 443/tcp from api_source_ranges\ningress 22/tcp  from ssh_source_ranges\negress  all"},
-      {from: "api", to: "kp", label: "import public key", color: "slate", text: "Your public key becomes the AWS key pair <span class='mono'>arkatasks-lite-deploy</span>.",
+      {from: "api", to: "ami", label: "newest x86_64 image", color: "slate", carry: [],
+       text: "It looks up the newest official image for the chosen <span class='mono'>os</span>. A precondition refuses anything that is not x86_64.",
+       wire: "os = \"ubuntu\" → owner 099720109477 (Canonical)\n  name: ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*\nos = \"debian\" → owner 136693411417 (Debian)\n  name: debian-12-amd64-*\nfilter architecture = x86_64 · virtualization = hvm · most_recent = true"},
+      {from: "api", to: "sg", label: "create firewall", color: "red", carry: [],
+       text: "One security group in the default VPC: 80 and 443 for the API, 22 for SSH deploys (key-only). All outbound allowed.",
+       wire: "ingress 80/tcp  from api_source_ranges (default 0.0.0.0/0)\ningress 443/tcp from api_source_ranges\ningress 22/tcp  from ssh_source_ranges (GitHub runners change IPs)\negress  all"},
+      {from: "api", to: "kp", label: "import public key", color: "slate", carry: ["you:SSH public key"],
+       adds: {kp: ["you:SSH public key"]},
+       text: "Your public key becomes the AWS key pair <span class='mono'>arkatasks-lite-deploy</span>.",
        wire: "resource \"aws_key_pair\" \"deploy\" { public_key = var.deploy_ssh_public_key }"},
-      {from: "api", to: "ec2", label: "run t3.micro", color: "amber", bend: -0.3, text: "It launches the <b>t3.micro</b> in a default subnet whose Availability Zone offers t3.micro, with a public IPv4.",
-       wire: "instance_type = \"t3.micro\"\nroot_block_device { volume_size = 30, volume_type = \"gp3\", encrypted = true }\ncredit_specification { cpu_credits = \"standard\" }\nmetadata_options { http_tokens = \"required\" }   # IMDSv2", why: "cpu_credits = standard means the VM slows down instead of billing extra when credits run out."},
-      {from: "ec2", to: "ud", label: "first boot", color: "amber", text: "cloud-init runs the <b>user data</b> once as root: create the <span class='mono'>deploy</span> user with your key and sudo, then <span class='mono'>vm-bootstrap.sh</span>.",
+      {from: "api", to: "ec2", label: "run t3.micro", color: "amber", bend: -0.3, carry: [],
+       text: "It launches the <b>t3.micro</b> in a default subnet whose Availability Zone offers t3.micro, with a public IPv4.",
+       wire: "instance_type = \"t3.micro\"\nassociate_public_ip_address = true\nroot_block_device { volume_size = 30, volume_type = \"gp3\", encrypted = true }\ncredit_specification { cpu_credits = \"standard\" }\nmetadata_options { http_tokens = \"required\" }   # IMDSv2",
+       why: "cpu_credits = standard means the VM slows down instead of billing extra when credits run out."},
+      {from: "ec2", to: "ud", label: "first boot", color: "amber", carry: ["you:SSH public key"],
+       adds: {ud: ["you:authorized_keys (public)"]},
+       text: "cloud-init runs the <b>user data</b> once as root: create the <span class='mono'>deploy</span> user with your key and passwordless sudo, then <span class='mono'>vm-bootstrap.sh</span>.",
        wire: "useradd deploy · ~deploy/.ssh/authorized_keys · /etc/sudoers.d/90-arkatasks-deploy\n# vm-bootstrap.sh\n1 GB /swapfile · swappiness 10 · journald 100 MB\nDocker Engine + Compose plugin · /opt/arkatasks (+ certs/ 700)"},
-      {from: "ec2", to: "out", label: "public_ip", color: "green", text: "Terraform prints the outputs.",
-       wire: "vm_external_ip = \"3.91.x.x\"\nssh_deploy     = \"ssh deploy@3.91.x.x\"\nami            = \"debian-12-amd64-2026… (x86_64)\""},
-      {from: "out", to: "sec", color: "violet", text: "Copy <span class='mono'>vm_external_ip</span> into the GitHub secret <b>VM_HOST</b>. Keep <span class='mono'>VM_USER = deploy</span>. Then push to <span class='mono'>light</span>.",
-       wire: "GitHub → Settings → Secrets and variables → Actions\nVM_HOST = 3.91.x.x", why: "Test by hand first: ssh deploy@3.91.x.x 'docker --version'"}
+      {from: "ec2", to: "out", label: "public_ip", color: "green", carry: ["aws:public IPv4"],
+       text: "Terraform prints the outputs.",
+       wire: "vm_external_ip = \"<EC2 public IPv4>\"\ninstance_id    = \"i-…\"\nssh_deploy     = \"ssh deploy@<IPv4>\"\nami            = \"ubuntu-noble-24.04-amd64-… (x86_64)\""},
+      {from: "out", to: "sec", color: "violet", label: "copy by hand", carry: ["aws:public IPv4"],
+       adds: {sec: ["aws:VM_HOST"]},
+       text: "Copy <span class='mono'>vm_external_ip</span> into the GitHub secret <b>VM_HOST</b>. Keep <span class='mono'>VM_USER = deploy</span>. Then <b>Run workflow</b> on Deploy Lite.",
+       wire: "GitHub → Settings → Secrets and variables → Actions\nVM_HOST = <EC2 public IPv4>",
+       why: "Test by hand first: ssh -i arkatasks_deploy deploy@<IPv4> 'docker --version'. To pause: terraform destroy. To come back: apply → new VM_HOST → Run workflow."}
      ]}
   ],
 
   /* ---------- 7. tokens table ---------- */
   tokens: [
-    ["① Authorization code", "Google", "browser for a moment → Supabase", "minutes, single use", "opaque", "Google, at the exchange"],
-    ["Client secret", "Google Console (you)", "Supabase vault only", "until you rotate it", "opaque", "Google"],
-    ["② Google ID token", "Google", "Supabase", "~1 h", "JWT, signed by Google", "Supabase"],
-    ["③ Google access token", "Google", "Supabase (unused by ArkaTasks)", "~1 h", "opaque", "Google APIs (never called)"],
-    ["④ Supabase access JWT", "Supabase Auth", "browser localStorage → Bearer header", "~1 h (Supabase default)", "JWT RS256/ES256", "Spring Boot (JWKS) + PostgREST/RLS"],
-    ["⑤ Refresh token", "Supabase Auth", "browser localStorage", "long; rotates if enabled", "opaque", "Supabase database lookup"],
-    ["JWKS public keys", "Supabase Auth", "Spring Boot memory (cache)", "until key rotation", "JWK", "— (used to check ④)"],
-    ["OUTBOX_RELAY_TOKEN", "you (GitHub secret)", "VM .env; Supabase keeps only its SHA-256", "until you rotate it", "random 32+ chars", "outbox_* functions"]
+    ["① PKCE code_verifier", "browser (supabase-js)", "browser localStorage until the exchange", "minutes", "random string", "Supabase /token (SHA-256 = challenge)"],
+    ["Client ID", "Google Console (you)", "Supabase Auth config, GitHub secret", "until you delete it", "public string", "Google"],
+    ["Client secret", "Google Console (you)", "GitHub secret → Supabase Auth Google provider config", "until you rotate it", "opaque", "Google, at the code exchange"],
+    ["② Google auth code", "Google", "browser for a moment → Supabase", "minutes, single use", "opaque", "Google, at the exchange"],
+    ["③ Google ID token", "Google", "Supabase", "~1 h", "JWT, signed by Google", "Supabase"],
+    ["④ Google access token", "Google", "Supabase (unused by ArkaTasks)", "~1 h", "opaque", "Google APIs (never called)"],
+    ["⑤ Supabase auth code", "Supabase Auth", "browser URL ?code= → Supabase", "minutes, single use", "opaque", "Supabase, with ①"],
+    ["⑥ Supabase access JWT", "Supabase Auth", "browser localStorage → Bearer header", "~1 h (Supabase default)", "JWT RS256/ES256", "Spring Boot (JWKS) + PostgREST/RLS"],
+    ["⑦ Refresh token", "Supabase Auth", "browser localStorage", "long; rotates if enabled", "opaque", "Supabase database lookup"],
+    ["Supabase private signing key", "Supabase Auth", "Supabase only", "until key rotation", "RSA / EC P-256", "— (signs ⑥)"],
+    ["JWKS public keys", "Supabase Auth", "Spring Boot memory (cache)", "re-read every 12 h", "JWK", "— (used to check ⑥)"],
+    ["Anon / publishable key", "Supabase", "front-end JS, GitHub secret, VM .env", "until you rotate it", "JWT (role anon) or sb_publishable_", "Supabase (which project)"],
+    ["OUTBOX_RELAY_TOKEN", "you", "GitHub secret, VM .env; Supabase keeps only its SHA-256", "until you rotate it", "random 32+ chars", "outbox_* functions"],
+    ["Supabase access token (PAT)", "Supabase account", "GitHub secret, setup workflow only", "90 days", "sbp_…", "Supabase Management API"],
+    ["SSH key pair", "you (ssh-keygen)", "private: GitHub secret · public: AWS key pair + VM", "until you replace it", "ed25519", "the VM's sshd"],
+    ["GH_TOKEN", "GitHub (you)", "GitHub secret → VM for one pull (stdin)", "as you set it", "PAT, read:packages", "GHCR"],
+    ["GITHUB_TOKEN", "GitHub Actions (automatic)", "the workflow run only", "one run", "automatic token", "GHCR (push)"],
+    ["AWS credentials", "AWS IAM (you)", "your laptop only (aws configure)", "as you set it", "access key / SSO", "AWS API (Terraform)"]
   ],
 
   /* ---------- 8. secrets ---------- */
   secrets: [
-    ["SSH_PRIVATE_KEY", "deploy", "Private half of the deploy key. Its public half is the AWS key pair and the deploy user's authorized key."],
-    ["VM_HOST", "deploy", "<b>EC2 public IPv4</b> (Terraform output <span class='mono'>vm_external_ip</span>) or a host name"],
+    ["SSH_PRIVATE_KEY", "deploy", "Private half of the deploy key. Its public half is the AWS key pair and the deploy user's authorized key. Must match, or scp says \"Connection closed\"."],
+    ["VM_HOST", "deploy", "<b>EC2 public IPv4</b> (Terraform output <span class='mono'>vm_external_ip</span>) or a host name. New after a rebuild or stop + start."],
     ["VM_USER", "deploy", "<span class='mono'>deploy</span> — created by the EC2 user data, passwordless sudo"],
-    ["GH_TOKEN", "deploy", "GitHub token (read:packages) to pull the image on the VM"],
+    ["GH_TOKEN", "deploy", "GitHub token (read:packages) to pull the image on the VM; passed on stdin, never written to disk"],
     ["SUPABASE_URL", "deploy, setup", "https://&lt;ref&gt;.supabase.co"],
-    ["SUPABASE_ANON_KEY", "deploy", "Public anon key, <b>never</b> service_role"],
+    ["SUPABASE_ANON_KEY", "deploy", "Public anon key, <b>never</b> service_role (the workflow and the app both refuse it)"],
     ["OUTBOX_RELAY_TOKEN", "deploy, setup", "Random 32+ characters; Supabase keeps only its SHA-256"],
     ["GOOGLE_OAUTH_CLIENT_ID", "setup", "Google OAuth client ID (sign-in, not hosting)"],
-    ["GOOGLE_OAUTH_CLIENT_SECRET", "setup", "Google OAuth client secret"],
-    ["SUPABASE_ACCESS_TOKEN", "setup", "Supabase Management API token, used only in GitHub Actions"],
+    ["GOOGLE_OAUTH_CLIENT_SECRET", "setup", "Google OAuth client secret; the setup workflow sends it to Supabase Auth"],
+    ["SUPABASE_ACCESS_TOKEN", "setup", "Supabase personal access token for the Management API, used only in GitHub Actions"],
     ["VM_SSH_KNOWN_HOSTS", "deploy (optional)", "Pins the EC2 host key"],
-    ["TLS_CERT_PEM / TLS_KEY_PEM", "deploy (optional)", "Cloudflare Origin certificate and key"]
+    ["TLS_CERT_PEM / TLS_KEY_PEM", "deploy (optional)", "Cloudflare Origin certificate and key; without them the VM makes a self-signed one"],
+    ["CORS_ALLOW_ORIGIN (variable)", "deploy, setup", "A GitHub <b>variable</b>, not a secret: the Cloudflare Pages URL. Nginx's CORS origin, and Supabase's site URL in the setup workflow."],
+    ["GITHUB_TOKEN (automatic)", "deploy (image job)", "Made by GitHub for each run; pushes the image to GHCR. You never create it."]
   ],
 
   /* ---------- 9. glossary ---------- */
@@ -1056,7 +1359,7 @@ const CFG = {
     ["EC2 instance", "A virtual machine. Ours is named arkatasks-lite."],
     ["t3.micro", "An x86_64 burstable type: 2 vCPU, 1 GB RAM. Earns CPU credits while idle, spends them under load."],
     ["CPU credits: standard", "When credits run out the VM slows to its baseline instead of billing extra (unlimited would bill)."],
-    ["AMI", "The disk image a VM starts from. We use the official Debian 12 amd64 image."],
+    ["AMI", "The disk image a VM starts from. Ours is the official Ubuntu 24.04 amd64 image (Debian 12 is the repo default)."],
     ["EBS gp3", "The VM's network disk. 30 GB gp3 includes 3,000 IOPS at no extra cost."],
     ["VPC / subnet", "Your private network in AWS and a slice of it in one AZ. We use the account's default ones."],
     ["Security group", "A stateful firewall attached to the VM. Ours lets in 80, 443 and 22 only."],
@@ -1129,7 +1432,7 @@ function edgePoints(a, b) {
   return [center(a, sa), center(b, sb)];
 }
 function arrow(s, a, b, e) {
-  const [p, q] = edgePoints(a, b);
+  const [p, q] = e.ports ? [center(a, e.ports[0]), center(b, e.ports[1])] : edgePoints(a, b);
   const off = e.bend || 0;
   const mx = (p[0] + q[0]) / 2 - (q[1] - p[1]) * off, my = (p[1] + q[1]) / 2 + (q[0] - p[0]) * off;
   const d = `M${p[0]},${p[1]} Q${mx},${my} ${q[0]},${q[1]}`;
@@ -1222,8 +1525,31 @@ $("#notContainers").innerHTML = `<b>Not containers:</b> ${CFG.notContainers}`;
 drawDiagram($("#feSvg"), CFG.feDiagram, "Front end hosting");
 
 /* ---------- 6. flow player ---------- */
+/* Who MADE a key decides its colour, so the same colour always means the same source. */
+const ORIGINS = {
+  google: {tag: "Google", c: "#dc2626", ink: "#fff"},
+  supabase: {tag: "Supabase", c: "#7c3aed", ink: "#fff"},
+  github: {tag: "GitHub", c: "#24292f", ink: "#fff"},
+  aws: {tag: "AWS", c: "#ff9900", ink: "#1d2433"},
+  cloudflare: {tag: "Cloudflare", c: "#b45309", ink: "#fff"},
+  you: {tag: "You", c: "#2563eb", ink: "#fff"},
+  browser: {tag: "Browser", c: "#0d9488", ink: "#fff"}
+};
+function parseKey(str) {
+  const i = str.indexOf(":");
+  const o = ORIGINS[str.slice(0, i)] ? str.slice(0, i) : "you";
+  return {o, name: i > 0 && ORIGINS[str.slice(0, i)] ? str.slice(i + 1) : str};
+}
+function chipHtml(str, cls) {
+  const k = parseKey(str), O = ORIGINS[k.o];
+  return `<span class="kchip ${cls || ""}" style="--c:${O.c};--ci:${O.ink}" title="made by ${O.tag}"><b>${O.tag}</b>${esc(k.name)}</span>`;
+}
+function legendHtml() {
+  return Object.values(ORIGINS).map((O) => `<span class="kchip" style="--c:${O.c};--ci:${O.ink}"><b>${O.tag}</b>made it</span>`).join("");
+}
 function makePlayer(host, spec) {
   host.innerHTML = `
+    ${spec.remember ? `<div class="remember">🧠 <span>Remember it as:</span> ${spec.remember}</div>` : ""}
     <p class="fl-intro">${spec.intro}</p>
     <div class="controls">
       <button class="btn primary" data-a="play">▶ Play</button>
@@ -1234,10 +1560,42 @@ function makePlayer(host, spec) {
       <span class="sp"></span><span class="note" data-r="count"></span>
     </div>
     <div data-r="svg"></div>
+    <div class="wallets-wrap"><div class="wallets-hd">👛 Who holds which key <span class="note">— updates at every step; a glowing chip just arrived, a crossed-out chip was just used up</span></div><div class="wallets" data-r="wallets"></div></div>
     <div class="flowgrid"><ol class="flowlog" data-r="log"></ol><div class="detail" data-r="detail"></div></div>`;
   const q = (s) => host.querySelector(s);
-  const svgHost = q('[data-r="svg"]'), log = q('[data-r="log"]'), detail = q('[data-r="detail"]'), playBtn = q('[data-a="play"]');
-  let d, dot, halo, k = -1, timer = null, raf = 0;
+  const svgHost = q('[data-r="svg"]'), log = q('[data-r="log"]'), detail = q('[data-r="detail"]'), playBtn = q('[data-a="play"]'), walletsEl = q('[data-r="wallets"]');
+  let d, dot, halo, pill, k = -1, timer = null, raf = 0;
+  /* the boxes that ever hold a key in this flow, in diagram order */
+  const holders = spec.diagram.nodes.map((n) => n.id).filter((id) =>
+    (spec.start && spec.start[id]) || spec.steps.some((s) => (s.adds && s.adds[id]) || (s.removes && s.removes[id])));
+  function holdings(n) {
+    const h = {};
+    holders.forEach((id) => { h[id] = ((spec.start && spec.start[id]) || []).map((x) => ({key: x, fresh: false, gone: false})); });
+    for (let m = 0; m <= n; m++) {
+      const s = spec.steps[m];
+      Object.values(h).forEach((list) => { for (let i = list.length - 1; i >= 0; i--) { if (list[i].gone) list.splice(i, 1); else list[i].fresh = false; } });
+      Object.entries(s.removes || {}).forEach(([id, names]) => names.forEach((nm) => {
+        const it = (h[id] || []).find((x) => parseKey(x.key).name === nm && !x.gone);
+        if (it) it.gone = true;
+      }));
+      Object.entries(s.adds || {}).forEach(([id, keys]) => keys.forEach((key) => {
+        const list = h[id] || (h[id] = []);
+        const nm = parseKey(key).name;
+        const same = list.find((x) => parseKey(x.key).name === nm);
+        if (same) { same.fresh = true; same.gone = false; } else list.push({key, fresh: true, gone: false});
+      }));
+    }
+    return h;
+  }
+  function renderWallets(n) {
+    if (!holders.length) { walletsEl.parentNode.hidden = true; return; }
+    const h = holdings(n), s = n >= 0 ? spec.steps[n] : null;
+    walletsEl.innerHTML = holders.map((id) => {
+      const list = h[id] || [];
+      const hit = s && (s.from === id || s.to === id);
+      return `<div class="wallet${hit ? " hit" : ""}"><h5>${esc(nameOf(id))}</h5><div class="chips">${list.length ? list.map((x) => chipHtml(x.key, x.gone ? "gone" : x.fresh ? "new" : "")).join("") : '<span class="note">nothing yet</span>'}</div></div>`;
+    }).join("");
+  }
   log.innerHTML = spec.steps.map((s) => `<li>${s.text}</li>`).join("");
   const nameOf = (id) => (spec.diagram.nodes.find((n) => n.id === id) || {}).label || id;
 
@@ -1245,6 +1603,24 @@ function makePlayer(host, spec) {
     d = drawDiagram(svgHost, spec.diagram, spec.name);
     halo = el("circle", {r: 16, fill: "rgba(37,99,235,.15)", opacity: 0}, d.svg);
     dot = el("circle", {r: 8, fill: "#2563eb", stroke: "#fff", "stroke-width": 3, opacity: 0}, d.svg);
+    pill = null;
+  }
+  /* the moving message: a coloured key chip when the step carries a key, else a dot */
+  function makePill(carry) {
+    if (!carry || !carry.length) return null;
+    const first = parseKey(carry[0]), O = ORIGINS[first.o];
+    const label = "🔑 " + first.name + (carry.length > 1 ? `  +${carry.length - 1}` : "");
+    const w = label.length * 6.3 + 22;
+    const g = el("g", {opacity: 0}, d.svg);
+    el("rect", {x: -w / 2, y: -12, width: w, height: 24, rx: 12, fill: O.c, stroke: "#fff", "stroke-width": 2.5, filter: `url(#${d.svg.dataset.uid}-sh)`}, g);
+    const t = el("text", {x: 0, y: 4, "font-size": 11.5, "font-weight": 700, "text-anchor": "middle", fill: O.ink}, g);
+    t.textContent = label;
+    return g;
+  }
+  function place(x, y) {
+    dot.setAttribute("cx", x); dot.setAttribute("cy", y);
+    halo.setAttribute("cx", x); halo.setAttribute("cy", y);
+    if (pill) pill.setAttribute("transform", `translate(${x},${y})`);
   }
   function highlight(id) {
     const r = d.svg.querySelector(`g[data-id="${id}"] rect`);
@@ -1257,7 +1633,8 @@ function makePlayer(host, spec) {
     }
     const s = spec.steps[n];
     const route = s.from === s.to ? `<span class="chip">${esc(nameOf(s.from))}</span><span class="note">works on its own</span>` : `<span class="chip">${esc(nameOf(s.from))}</span><span>→</span><span class="chip">${esc(nameOf(s.to))}</span>`;
-    detail.innerHTML = `<div class="fade"><div class="hd"><span class="num">${n + 1} / ${spec.steps.length}</span>${route}</div><p>${s.text}</p>${s.wire ? '<div class="lbl">What is on the wire</div><pre></pre>' : ""}${s.why ? `<div class="why">💡 ${s.why}</div>` : ""}</div>`;
+    const keys = s.carry && s.carry.length ? `<div class="lbl">Keys on this message</div><div class="chips">${s.carry.map((x) => chipHtml(x)).join("")}</div>` : "";
+    detail.innerHTML = `<div class="fade"><div class="hd"><span class="num">${n + 1} / ${spec.steps.length}</span>${route}</div><p>${s.text}</p>${keys}${s.wire ? '<div class="lbl">What is on the wire</div><pre></pre>' : ""}${s.why ? `<div class="why">💡 ${s.why}</div>` : ""}</div>`;
     if (s.wire) detail.querySelector("pre").textContent = s.wire;
   }
   function show(n) {
@@ -1267,9 +1644,10 @@ function makePlayer(host, spec) {
     if (n >= 0 && log.children[n]) { const li = log.children[n]; log.scrollTop = Math.max(0, li.offsetTop - log.offsetTop - 60); }
     q('[data-r="count"]').textContent = n < 0 ? `${spec.steps.length} steps` : `Step ${n + 1} of ${spec.steps.length}`;
     renderDetail(n);
+    renderWallets(n);
     for (let m = 0; m < n; m++) {
       const s = spec.steps[m];
-      if (s.from !== s.to) arrow(d.svg, d.byId[s.from], d.byId[s.to], {color: s.color || "blue", faint: true, bend: s.bend || 0});
+      if (s.from !== s.to) arrow(d.svg, d.byId[s.from], d.byId[s.to], {color: s.color || "blue", faint: true, bend: s.bend || 0, ports: s.ports});
     }
     if (n < 0) return;
     const s = spec.steps[n];
@@ -1277,12 +1655,12 @@ function makePlayer(host, spec) {
     if (s.from === s.to) {
       d.svg.appendChild(halo); d.svg.appendChild(dot);
       const [x, y] = center(d.byId[s.to]);
-      dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("opacity", 1);
-      halo.setAttribute("cx", x); halo.setAttribute("cy", y); halo.setAttribute("opacity", 1);
+      place(x, y); dot.setAttribute("opacity", 1); halo.setAttribute("opacity", 1);
       pulse();
     } else {
-      const path = arrow(d.svg, d.byId[s.from], d.byId[s.to], {color: s.color || "blue", label: s.label, bend: s.bend || 0});
+      const path = arrow(d.svg, d.byId[s.from], d.byId[s.to], {color: s.color || "blue", label: s.label, bend: s.bend || 0, ports: s.ports});
       d.svg.appendChild(halo); d.svg.appendChild(dot);
+      pill = makePill(s.carry);
       travel(path);
     }
     if (s.callout) {
@@ -1296,14 +1674,14 @@ function makePlayer(host, spec) {
   }
   function travel(path) {
     const len = path.getTotalLength();
-    const t0 = performance.now(), dur = reduce ? 1 : 1100;
-    dot.setAttribute("opacity", 1); halo.setAttribute("opacity", 1);
+    const t0 = performance.now(), dur = reduce ? 1 : (pill ? 1600 : 1100);
+    if (pill) { pill.setAttribute("opacity", 1); halo.setAttribute("opacity", 1); dot.setAttribute("opacity", 0); }
+    else { dot.setAttribute("opacity", 1); halo.setAttribute("opacity", 1); }
     function frame(t) {
       const p = Math.min(1, (t - t0) / dur);
       const e = p < .5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
       const pt = path.getPointAtLength(len * e);
-      dot.setAttribute("cx", pt.x); dot.setAttribute("cy", pt.y);
-      halo.setAttribute("cx", pt.x); halo.setAttribute("cy", pt.y);
+      place(pt.x, pt.y);
       if (p < 1) raf = requestAnimationFrame(frame);
     }
     raf = requestAnimationFrame(frame);
@@ -1339,6 +1717,7 @@ function makePlayer(host, spec) {
 
 (function flows() {
   const tabs = $("#flowTabs"), host = $("#flowHost");
+  $("#keyLegend").innerHTML = `<span class="note" style="align-self:center">Key colour = who made it:</span>` + legendHtml();
   let player = null;
   tabs.innerHTML = CFG.flows.map((f, k) => `<button class="btn" data-k="${k}" aria-pressed="${k === 0}">${esc(f.name)}</button>`).join("");
   function open(k) {
@@ -1355,7 +1734,7 @@ $("#tokenTable").innerHTML = `<tr><th>Token</th><th>Made by</th><th>Held by</th>
   CFG.tokens.map((r) => `<tr>${r.map((c, i) => `<td${i === 0 ? ' style="font-weight:700;white-space:nowrap"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("");
 
 /* ---------- 8. secrets ---------- */
-$("#secretTable").innerHTML = `<tr><th>GitHub Secret</th><th>Used by</th><th>What it is</th></tr>` +
+$("#secretTable").innerHTML = `<tr><th>GitHub secret / variable</th><th>Used by</th><th>What it is</th></tr>` +
   CFG.secrets.map((s) => `<tr><td class="mono">${esc(s[0])}</td><td>${esc(s[1])}</td><td>${s[2]}</td></tr>`).join("");
 
 /* ---------- 9. glossary ---------- */
