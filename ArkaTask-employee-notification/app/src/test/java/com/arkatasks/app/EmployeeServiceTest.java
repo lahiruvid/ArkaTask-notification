@@ -17,7 +17,7 @@ class EmployeeServiceTest {
   // 23:30 UTC on 1 Dec is already 2 Dec in Rome.
   static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T23:30:00Z"), ZoneOffset.UTC);
   static final JwtVerifier.VerifiedJwt MARIA = new JwtVerifier.VerifiedJwt("maria-jwt", "u1", "maria@gmail.com");
-  static final JwtVerifier.VerifiedJwt ADMIN = new JwtVerifier.VerifiedJwt("admin-jwt", "u2", "lahiruvid@gmail.com");
+  static final JwtVerifier.VerifiedJwt ADMIN = new JwtVerifier.VerifiedJwt("admin-jwt", "u2", "admin@example.com");
   static final JwtVerifier.VerifiedJwt STRANGER = new JwtVerifier.VerifiedJwt("x-jwt", "u3", "x@gmail.com");
 
   final FakeSupabase supabase = new FakeSupabase();
@@ -26,7 +26,7 @@ class EmployeeServiceTest {
 
   EmployeeServiceTest() {
     supabase.access.put("maria-jwt", new SupabaseApi.Access("maria@gmail.com", "employee", "e1"));
-    supabase.access.put("admin-jwt", new SupabaseApi.Access("lahiruvid@gmail.com", "admin", null));
+    supabase.access.put("admin-jwt", new SupabaseApi.Access("admin@example.com", "admin", null));
     ObjectNode home = TestTokens.JSON.createObjectNode().put("employeeId", "e1").put("name", "Maria");
     supabase.homes.put("maria-jwt", home);
     ObjectNode details = TestTokens.JSON.createObjectNode()

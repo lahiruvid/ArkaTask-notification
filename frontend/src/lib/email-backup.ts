@@ -1,6 +1,7 @@
 ﻿/**
  * Daily email backup — 100% free via FormSubmit (no API keys, no paid plan).
- * Destination: dcleanmilanoitalia@gmail.com
+ * Destination: NEXT_PUBLIC_BACKUP_EMAIL (set at build time, e.g. in Cloudflare Pages).
+ * When it is empty, email backups are switched off; the other backups still run.
  *
  * First submission only: FormSubmit emails “Activate Form” to that inbox.
  * After one click Activate, daily backups arrive at no cost.
@@ -10,8 +11,8 @@ import { leanAppData, readStoreSnapshot } from "@/lib/store";
 import { saveLocalBackup, summarizeData } from "@/lib/backup";
 import { hasContentData } from "@/lib/cloud-sync";
 
-/** Owner inbox for free daily backups (FormSubmit). */
-export const BACKUP_EMAIL = "dcleanmilanoitalia@gmail.com";
+/** Owner inbox for free daily backups (FormSubmit). Empty = email backups off. */
+export const BACKUP_EMAIL = (process.env.NEXT_PUBLIC_BACKUP_EMAIL ?? "").trim();
 
 const SENT_KEY = "dclean_email_backup_day_v2";
 const STATUS_KEY = "dclean_email_backup_status_v2";
@@ -215,7 +216,7 @@ async function sendActivationPing(): Promise<FormSubmitResult> {
     name: "ArkaTasks",
     email: BACKUP_EMAIL,
     message:
-      "Please click Activate / Confirm so ArkaTasks can send free daily backups to dcleanmilanoitalia@gmail.com. Check Spam/Junk if you do not see this.",
+      `Please click Activate / Confirm so ArkaTasks can send free daily backups to ${BACKUP_EMAIL}. Check Spam/Junk if you do not see this.`,
   });
 }
 
@@ -234,6 +235,12 @@ export async function sendDailyEmailBackup(
 ): Promise<SendBackupResult> {
   if (typeof window === "undefined") {
     return { ok: false, message: "Not in browser." };
+  }
+  if (!BACKUP_EMAIL) {
+    return {
+      ok: false,
+      message: "Email backup is off: NEXT_PUBLIC_BACKUP_EMAIL is not set for this build.",
+    };
   }
   if (!opts?.force && alreadySentToday()) {
     return {

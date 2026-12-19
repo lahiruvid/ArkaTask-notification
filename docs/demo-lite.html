@@ -256,7 +256,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <div class="legend" id="costLegend"></div>
       <h3>6 months against the credit</h3>
       <div class="meter"><i id="meterFill" style="width:0"></i><span class="cap" style="left:calc(100% - 2px)"></span><b id="meterText"></b></div>
-      <p class="note" style="margin-bottom:0">Frankfurt (eu-central-1) is closer to the client in Italy and costs about USD 15–16 a month (~USD 92 for 6 months): it still fits, with less room. Prices change; check the EC2 pricing page before <span class="mono">terraform apply</span>. On the AWS Free plan, the account closes when the credit runs out or after 6 months.</p>
+      <p class="note" style="margin-bottom:0">Frankfurt (eu-central-1) is closer to Europe and costs about USD 15–16 a month (~USD 92 for 6 months): it still fits, with less room. Prices change; check the EC2 pricing page before <span class="mono">terraform apply</span>. On the AWS Free plan, the account closes when the credit runs out or after 6 months.</p>
     </div>
     <div class="panel">
       <h3 style="margin-top:0">Rules that keep it inside the credit</h3>
@@ -323,7 +323,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
     </div>
     <div class="panel">
       <h3 style="margin-top:0">The allowlist</h3>
-      <p><b>Admins (seeded):</b> <span class="mono">okithaservices@gmail.com</span>, <span class="mono">lahiruvid@gmail.com</span>. Both get admin access to the whole system and cannot be demoted.</p>
+      <p><b>Admins (seeded):</b> <span class="mono">owner@example.com</span>, <span class="mono">developer@example.com</span>. Both get admin access to the whole system and cannot be demoted.</p>
       <p><b>Employees:</b> the owner types a Gmail next to the phone in <i>Employees</i>. The Gmail is the login key, and the phone is for display and WhatsApp only. Archiving removes access.</p>
       <p style="margin-bottom:0"><b>No passwords are stored.</b> Phone-only login is gone. A domain restriction is optional, and the allowlist is always checked.</p>
     </div>
@@ -393,7 +393,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <li><span class="mono">resolveAuth</span> calls <span class="mono">getSession</span>, then <span class="mono">my_access</span>.</li>
       <li>If owner: full dashboard with sidebar. If employee: only today's and tomorrow's assigned apartments.</li>
       <li>The schema that creates the allowlist table and seeds the two owner emails must run before any of this works.</li>
-      <li>Seeded admins <span class="mono">okithaservices@gmail.com</span> and <span class="mono">lahiruvid@gmail.com</span> cannot be demoted or deleted.</li>
+      <li>Seeded admins <span class="mono">owner@example.com</span> and <span class="mono">developer@example.com</span> cannot be demoted or deleted.</li>
       <li><span class="mono">employee_id</span> in the allowlist row links to the employee profile.</li>
       <li><b>Token forwarding:</b> the backend reuses the same user JWT when calling Supabase — never the <span class="mono">service_role</span> key.</li>
     </ul>
@@ -479,8 +479,8 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <li><span class="mono">SUPABASE_ANON_KEY</span>: the public / publishable key (legacy value often starts with <span class="mono">eyJ</span>). Never the <span class="mono">service_role</span> key.</li>
       <li><span class="mono">GOOGLE_OAUTH_CLIENT_ID</span>: from the Google Cloud OAuth web client created for the <b>Apartment Notifications</b> project.</li>
       <li><span class="mono">GOOGLE_OAUTH_CLIENT_SECRET</span>: from the same Google Cloud OAuth web client.</li>
-      <li><span class="mono">SITE_URL</span> is a GitHub <b>variable</b> (not a secret), value <span class="mono">https://dclean-arkatasks.pages.dev</span> (Cloudflare Pages). Add later if needed; the workflow reads <span class="mono">CORS_ALLOW_ORIGIN</span>.</li>
-      <li>Run the <b>Supabase setup</b> workflow on the <span class="mono">light</span> branch and tick <b>Run supabase/schema.sql</b>. That creates allowlist, <span class="mono">my_access</span>, outbox, and <span class="mono">employee_home</span>, and seeds admins <span class="mono">okithaservices@gmail.com</span> and <span class="mono">lahiruvid@gmail.com</span>.</li>
+      <li><span class="mono">SITE_URL</span> is a GitHub <b>variable</b> (not a secret), value <span class="mono">https://your-project.pages.dev</span> (Cloudflare Pages). Add later if needed; the workflow reads <span class="mono">CORS_ALLOW_ORIGIN</span>.</li>
+      <li>Run the <b>Supabase setup</b> workflow on the <span class="mono">light</span> branch and tick <b>Run supabase/schema.sql</b>. That creates allowlist, <span class="mono">my_access</span>, outbox, and <span class="mono">employee_home</span>, and seeds admins <span class="mono">owner@example.com</span> and <span class="mono">developer@example.com</span>.</li>
       <li style="color:red"><b>BOM issue (fixed Dec 6):</b> <span class="mono">schema.sql</span> was saved as UTF-8 <b>with BOM</b>. The invisible byte-order mark at the start of the file made the Supabase query endpoint return HTTP 400 syntax error.</li>
       <li style="color:red"><b>Fix:</b> stripped the BOM and re-saved as UTF-8 without BOM. Pushed to <span class="mono">light</span> (commit <span class="mono">1d50da8</span>) and <span class="mono">AWS</span> (commit <span class="mono">f7f8f26</span>).</li>
       <li style="color:red"><b>Lesson:</b> after a failed GitHub Actions run, use <b>Run workflow</b> with the branch selected, not <b>Re-run</b>. Re-run replays the old frozen commit.</li>
@@ -490,7 +490,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:24px}
       <li>Next phase after Supabase setup: create the AWS VM with Terraform, then use <span class="mono">deploy-lite.yml</span> to ship the two containers.</li>
       <li>Terraform lives in <span class="mono">ArkaTask-employee-notification/terraform-aws/</span> (<span class="mono">main.tf</span>, <span class="mono">variables.tf</span>, <span class="mono">outputs.tf</span>, <span class="mono">terraform.tfvars.example</span>). It replaced <span class="mono">terraform-gcp/</span>.</li>
       <li>Install Terraform (HashiCorp site, on <span class="mono">PATH</span>) and the AWS CLI. Credentials: <span class="mono">aws configure</span> with an IAM user, or <span class="mono">aws configure sso</span>.</li>
-      <li>New AWS account: <b>USD 100 credit, 183 days</b>. us-east-1 ≈ USD 14/month (≈ USD 82 for 6 months). eu-central-1 (Frankfurt) is closer to Italy, ≈ USD 15–16/month.</li>
+      <li>New AWS account: <b>USD 100 credit, 183 days</b>. us-east-1 ≈ USD 14/month (≈ USD 82 for 6 months). eu-central-1 (Frankfurt) is closer to Europe, ≈ USD 15–16/month.</li>
       <li>Make the deploy key: <span class="mono">ssh-keygen -t ed25519 -f arkatasks_deploy -C deploy@arkatasks</span>. Private half → <span class="mono">SSH_PRIVATE_KEY</span>; public half → <span class="mono">deploy_ssh_public_key</span>.</li>
       <li>Copy <span class="mono">terraform.tfvars.example</span> to <span class="mono">terraform.tfvars</span> (git-ignored), set region and the public key, then run <span class="mono">terraform init</span> and <span class="mono">terraform apply</span> by hand locally (not from CI).</li>
       <li>The VM is a <span class="mono">t3.micro</span>: <b>x86_64 only</b>, never <span class="mono">t4g</span> (ARM) — the app image is built for <span class="mono">linux/amd64</span>.</li>
@@ -800,11 +800,11 @@ const CFG = {
       ]},
      steps: [
       {from: "cf", to: "br", label: "HTML + JS", color: "amber", text: "The browser loads the static app from <b>Cloudflare Pages</b>. No server code runs; these are plain files on a CDN.",
-       wire: "GET https://dclean-arkatasks.pages.dev/\n← 200 OK  (index.html, JS chunks, CSS — from the CDN edge)", why: "Neither AWS nor Supabase is touched yet."},
+       wire: "GET https://your-project.pages.dev/\n← 200 OK  (index.html, JS chunks, CSS — from the CDN edge)", why: "Neither AWS nor Supabase is touched yet."},
       {from: "br", to: "br", callout: "tap: Sign in with Google", text: "The owner taps <b>Sign in with Google</b>. supabase-js starts the OAuth flow.",
        wire: "supabase.auth.signInWithOAuth({\n  provider: 'google',\n  options: { redirectTo: location.origin }\n})"},
       {from: "br", to: "sa", label: "GET /authorize?provider=google", bend: 0.1, text: "The browser goes to Supabase Auth's <span class='mono'>/authorize</span> endpoint.",
-       wire: "GET https://<ref>.supabase.co/auth/v1/authorize\n    ?provider=google\n    &redirect_to=https://dclean-arkatasks.pages.dev"},
+       wire: "GET https://<ref>.supabase.co/auth/v1/authorize\n    ?provider=google\n    &redirect_to=https://your-project.pages.dev"},
       {from: "sa", to: "gg", label: "302 → Google (client_id)", color: "red", bend: 0.1, text: "Supabase redirects the browser to Google with the <b>public client ID</b> and the callback URL.",
        wire: "302 Location: https://accounts.google.com/o/oauth2/v2/auth\n  ?client_id=<id>.apps.googleusercontent.com\n  &redirect_uri=https://<ref>.supabase.co/auth/v1/callback\n  &response_type=code\n  &scope=openid email profile\n  &state=<random>",
        why: "The redirect_uri must match the one registered in Google Console exactly, or Google blocks the login."},
@@ -817,11 +817,11 @@ const CFG = {
       {from: "gg", to: "sa", label: "ID token + access token", color: "red", bend: 0.32, text: "Google answers with an <b>ID token</b> (a JWT with email and name) and a Google <b>access token</b>. Supabase reads the verified email.",
        wire: "{\n  \"id_token\": \"eyJ…\"   → { email, name, email_verified: true }\n  \"access_token\": \"ya29…\",\n  \"expires_in\": 3599\n}"},
       {from: "sa", to: "br", label: "session JWT + refresh token", color: "violet", bend: 0.1, text: "Supabase creates <b>its own</b> session: an RS256-signed access JWT (~1 h) and an opaque refresh token. supabase-js stores both in <span class='mono'>localStorage</span>.",
-       wire: "302 → https://dclean-arkatasks.pages.dev/#access_token=eyJ…&refresh_token=…\n\nlocalStorage['arkatasks-auth'] = {\n  access_token: 'eyJhbGciOiJSUzI1NiIs…',\n  refresh_token: 'v1.Mx…',\n  expires_at: <now + 3600>\n}", why: "From here on, only the Supabase JWT matters. Google's tokens are not used by ArkaTasks."},
+       wire: "302 → https://your-project.pages.dev/#access_token=eyJ…&refresh_token=…\n\nlocalStorage['arkatasks-auth'] = {\n  access_token: 'eyJhbGciOiJSUzI1NiIs…',\n  refresh_token: 'v1.Mx…',\n  expires_at: <now + 3600>\n}", why: "From here on, only the Supabase JWT matters. Google's tokens are not used by ArkaTasks."},
       {from: "br", to: "db", label: "rpc my_access() + Bearer", color: "violet", bend: 0.06, text: "The front end deliberately calls the <span class='mono'>my_access</span> SQL function with the JWT.",
        wire: "POST https://<ref>.supabase.co/rest/v1/rpc/my_access\nAuthorization: Bearer eyJ…\napikey: <anon key>\n\n{}"},
       {from: "db", to: "br", label: "role = admin", color: "violet", bend: 0.06, text: "<span class='mono'>my_access</span> reads the email inside the JWT and finds an <b>admin</b> row in <span class='mono'>access_allowlist</span>.",
-       wire: "[{ \"email\": \"lahiruvid@gmail.com\",\n   \"role\": \"admin\",\n   \"employee_id\": null }]", why: "No row → the app signs out and refuses. Google proving the email is not enough; the allowlist decides."},
+       wire: "[{ \"email\": \"developer@example.com\",\n   \"role\": \"admin\",\n   \"employee_id\": null }]", why: "No row → the app signs out and refuses. Google proving the email is not enough; the allowlist decides."},
       {from: "br", to: "dash", label: "render owner app", color: "green", text: "<span class='mono'>resolveAuth</span> sees <b>admin</b> and shows the full dashboard with the sidebar.",
        wire: "resolveAuth() → getSession() → my_access() → role 'admin' → <Dashboard/>"},
       {from: "dash", to: "db", label: "read/write app_state (RLS)", color: "violet", text: "The owner app reads and writes data <b>directly in Supabase</b>. Row-level security allows it only because the JWT's email is an admin.",
@@ -854,7 +854,7 @@ const CFG = {
       {from: "db", to: "br", label: "role = employee", color: "violet", bend: 0.12, text: "The allowlist row says <b>employee</b> and links an <span class='mono'>employee_id</span>.",
        wire: "[{ \"email\": \"maria.c@gmail.com\", \"role\": \"employee\", \"employee_id\": \"emp-17\" }]", why: "Not on the list → signed out and refused before any API call."},
       {from: "br", to: "ng", label: "POST /api/login + Bearer", color: "green", text: "The front end calls the Spring Boot API on AWS (through Cloudflare's proxy) with the <b>same JWT</b>.",
-       wire: "POST https://api.<domain>/api/login\nAuthorization: Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6…\nOrigin: https://dclean-arkatasks.pages.dev\nContent-Type: application/json\n\n{}"},
+       wire: "POST https://api.<domain>/api/login\nAuthorization: Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6…\nOrigin: https://your-project.pages.dev\nContent-Type: application/json\n\n{}"},
       {from: "ng", to: "app", label: "proxy → app:8080", color: "green", text: "Nginx terminates TLS, adds the CORS headers, applies the login rate limit (10 per minute, burst 5) and forwards to <span class='mono'>app:8080</span>.",
        wire: "location = /api/login {\n  limit_req zone=login burst=5 nodelay;\n  proxy_pass http://app:8080;\n}"},
       {from: "app", to: "jw", label: "kid → public key", color: "slate", text: "The JWT filter reads the token header and looks up the signing key by <span class='mono'>kid</span> in the cached JWKS.",
@@ -884,7 +884,7 @@ const CFG = {
       ]},
      steps: [
       {from: "cf", to: "br", label: "HTML, JS, CSS", color: "amber", callout: "served by Cloudflare's CDN", text: "The browser already has the static front end from <b>Cloudflare Pages</b>. The VM is not involved.",
-       wire: "GET https://dclean-arkatasks.pages.dev/  ← 200 (CDN)"},
+       wire: "GET https://your-project.pages.dev/  ← 200 (CDN)"},
       {from: "br", to: "br", callout: "tap: \"I have cleaned this place\"", text: "The employee, already signed in with Google, taps a tile.",
        wire: "onClick(tile) → markCleaned({ apartmentId: 'apt-12', date: '2026-12-07' })"},
       {from: "br", to: "ng", label: "POST /api/cleans + JWT", text: "The front end calls <span class='mono'>POST /api/cleans</span> on the API host, with <span class='mono'>Authorization: Bearer &lt;JWT&gt;</span>.",
@@ -972,7 +972,7 @@ const CFG = {
       {from: "dep", to: "vm", label: "SSH :22 · bootstrap", color: "blue", text: "Over SSH (port 22 in the security group), it copies <span class='mono'>vm-bootstrap.sh</span> and runs it with sudo. It is idempotent: swap, Docker, folders already exist after the first run.",
        wire: "scp deploy/vm-bootstrap.sh vm:/tmp/\nssh vm 'sudo bash /tmp/arkatasks-bootstrap.sh \"$(id -un)\"'"},
       {from: "dep", to: "vm", label: "bundle + .env (600)", color: "amber", bend: 0.2, text: "It streams the bundle to <span class='mono'>/opt/arkatasks</span> and writes <span class='mono'>.env</span> from secrets through SSH stdin, then <b>chmod 600</b>.",
-       wire: "tar compose + nginx/ + deploy/vm-deploy.sh | ssh vm 'tar -C /opt/arkatasks -xzf -'\nIMAGE=ghcr.io/…:sha\nSUPABASE_URL=https://<ref>.supabase.co\nSUPABASE_ANON_KEY=…   OUTBOX_RELAY_TOKEN=…\nCORS_ALLOW_ORIGIN=https://dclean-arkatasks.pages.dev"},
+       wire: "tar compose + nginx/ + deploy/vm-deploy.sh | ssh vm 'tar -C /opt/arkatasks -xzf -'\nIMAGE=ghcr.io/…:sha\nSUPABASE_URL=https://<ref>.supabase.co\nSUPABASE_ANON_KEY=…   OUTBOX_RELAY_TOKEN=…\nCORS_ALLOW_ORIGIN=https://your-project.pages.dev"},
       {from: "ghcr", to: "vm", label: "docker compose pull", color: "slate", bend: -0.1, text: "On the VM, <span class='mono'>vm-deploy.sh</span> logs in to GHCR with GH_TOKEN (passed on stdin, never written to disk), pulls, then logs out.",
        wire: "printf '%s' \"$GH_TOKEN\" | docker login ghcr.io --password-stdin\ndocker compose pull --quiet\ntrap 'docker logout ghcr.io' EXIT"},
       {from: "vm", to: "vm", callout: "app healthy → nginx starts", text: "<span class='mono'>docker compose up -d --wait</span>: the app's health check must pass before Nginx starts. Then a local HTTPS health loop.",

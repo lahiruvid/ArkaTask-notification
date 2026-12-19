@@ -103,7 +103,7 @@ class JwtVerifierTest {
     String token = tokens.rs256(TestTokens.claims());
     String[] parts = token.split("\\.");
     Map<String, Object> claims = TestTokens.claims();
-    claims.put("email", "lahiruvid@gmail.com");
+    claims.put("email", "admin@example.com");
     String forged = parts[0] + "." + TestTokens.b64(TestTokens.JSON.writeValueAsBytes(claims)) + "." + parts[2];
     refused("Bearer " + forged);
   }

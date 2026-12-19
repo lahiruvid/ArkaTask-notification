@@ -1,5 +1,5 @@
 variable "region" {
-  description = "AWS region. us-east-1 is the cheapest; eu-central-1 (Frankfurt) is closer to the client in Italy."
+  description = "AWS region. us-east-1 is the cheapest; eu-central-1 (Frankfurt) is closer to Europe."
   type        = string
   default     = "us-east-1"
 }

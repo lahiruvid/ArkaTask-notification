@@ -146,7 +146,7 @@ def main():
         doc,
         [
             ("What", "Details"),
-            ("Website address", "https://dclean-arkatasks.pages.dev"),
+            ("Website address", "https://your-project.pages.dev"),
             ("App name", "ArkaTasks"),
             ("Company", "DClean"),
             ("Best browsers", "Chrome, Safari, or Edge"),
@@ -242,7 +242,7 @@ def main():
         doc,
         [
             ("Item", "Details"),
-            ("Backup email", "dcleanmilanoitalia@gmail.com"),
+            ("Backup email", "backup@example.com"),
             ("How often", "About once per day when the app is opened"),
             ("Send now", "Settings → Backup & recover → Send backup email now"),
         ],
@@ -296,7 +296,7 @@ def main():
             ("Item", "Details"),
             ("Dashboard", "https://dash.cloudflare.com"),
             ("Where to look", "Workers & Pages → Pages"),
-            ("Project name", "dclean-arkatasks (or as named in your account)"),
+            ("Project name", "your Pages project (as named in your account)"),
             ("Login", "Cloudflare account email & password that owns the site"),
         ],
     )
