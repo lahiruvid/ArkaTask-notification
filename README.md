@@ -1,14 +1,14 @@
 # ArkaTasks Lite (`light`)
 
-Cleaning schedule for DClean (~20 staff, 50+ apartments). Daily setup: **~3h → ~30min**.
+Cleaning schedule app for a cleaning company (~20 staff, 50+ apartments). Daily setup: **~3h → ~30min**.
 
-Offline walkthrough: [`demo-lite.html`](demo-lite.html).
+Offline walkthrough: [`docs/demo-lite.html`](docs/demo-lite.html).
 
 ## Stack (exactly 2 containers)
 
 | Piece | Where | Role |
 |---|---|---|
-| Next.js 15 (`out/`) | Cloudflare Pages | Front end — never in a container |
+| Next.js 15 (`frontend/out/`) | Cloudflare Pages | Front end — never in a container |
 | `app` | AWS EC2 t3.micro | Spring Boot 3.4 · Java 21 · heap 256 MB |
 | `nginx` | AWS EC2 t3.micro | HTTPS API proxy only (no static files) |
 | Database / Auth | Supabase | Hosted — not a container |
@@ -42,7 +42,7 @@ Outbox relay every 15s replaces Kafka/RabbitMQ.
 ## Auth
 
 - Google SSO for **owner** and **employee** (no passwords, no phone login)
-- Admins: `okithaservices@gmail.com`, `lahiruvid@gmail.com`
+- Admins: the two admin Gmail accounts seeded in `supabase/schema.sql`
 - Employee Gmail → allowlist; phone = WhatsApp/display only
 - JWT (RS256/ES256) checked on every `/api/*` call; same JWT to Supabase
 
@@ -58,15 +58,37 @@ Never put `service_role` on the VM or in the front end.
 ## Layout
 
 ```
-src/                          Next.js front end
-supabase/schema.sql           Schema + RLS + allowlist
-ArkaTask-employee-notification/
+frontend/                     Next.js 15 front end (Cloudflare Pages root directory)
+  src/ · public/ · scripts/   app code, static files, icon and zip helpers
+  package.json · wrangler.toml
+ArkaTask-employee-notification/  Backend (everything that runs on the VM)
   app/                        Spring Boot monolith
   nginx/                      API proxy template
   docker-compose.yml          2 services
   deploy/ · terraform-aws/    VM bootstrap (EC2 user data) / one-shot create
-.github/workflows/            deploy-lite + supabase-setup
+supabase/schema.sql           Schema + RLS + allowlist
+docs/                         demo-lite.html, marketing images, guide script
+.github/workflows/            deploy-lite, supabase-setup, codeql
+.github/dependabot.yml        weekly dependency updates
 ```
+
+## Cloudflare Pages (front end)
+
+| Setting | Value |
+|---|---|
+| Root directory | `frontend` |
+| Build command | `npm run build` |
+| Build output directory | `out` |
+| Node version | from `frontend/.node-version` |
+
+Env: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE_URL`.
+
+## Security
+
+- **Dependabot** (`.github/dependabot.yml`): weekly update PRs for npm (`frontend`), Maven (`ArkaTask-employee-notification/app`), the app Dockerfile and GitHub Actions.
+- **CodeQL** (`.github/workflows/codeql.yml`): scans Java, JavaScript/TypeScript and the workflows on every push and pull request to `light`, and weekly.
+- Repository settings (Settings → Code security): turn on Dependabot alerts, Dependabot security updates, secret scanning and push protection.
+- Never commit real keys, client login details or personal emails. Keep client documents out of this public repository.
 
 ## Deployment: AWS EC2 t3.micro
 
@@ -74,7 +96,7 @@ Load: ~20 employees, at most ~300 API requests a day. One small VM is plenty.
 
 ### Cost plan (USD 100 credit, 183 days)
 
-| Item | us-east-1 (default) | eu-central-1 (closer to Italy) |
+| Item | us-east-1 (default) | eu-central-1 (closer to Europe) |
 |---|---|---|
 | t3.micro, 730 h/month | ~7.6 | ~8.8 |
 | 30 GB gp3 | ~2.4 | ~2.9 |
@@ -118,166 +140,9 @@ The public IPv4 changes if the instance is **stopped and started** (a reboot kee
 ## Local
 
 ```bash
-npm ci && npm run dev
+cd frontend && npm ci && npm run dev
 cd ArkaTask-employee-notification/app && mvn verify
 ```
-
-## Client Access Guide
-
-# ArkaTasks — Client Access Guide
-
-**DClean · Cleaning schedule app**
-
-**PRIVATE** — Keep this document safe. It contains login details.
-
----
-
-## 1. Open the app
-
-ArkaTasks is your online cleaning schedule. Use it on a phone or computer — no install needed.
-
-| What | Details |
-|------|---------|
-| **Website address** | https://dclean-arkatasks.pages.dev |
-| **App name** | ArkaTasks |
-| **Company** | DClean |
-| **Best browsers** | Chrome, Safari, or Edge |
-
-- Open the website address above on your phone or laptop.
-- On a phone: open the browser menu → **Add to Home Screen** for a quick icon.
-
----
-
-## 2. Sign in (once per device)
-
-| Item | Value |
-|------|--------|
-| **Username** | `admin` (or whatever was set — see Supabase below) |
-| **Password** | `admin` (or whatever was set — see Supabase below) |
-
-- You only need to sign in once on each phone or computer. The app remembers you.
-- On a shared computer, tap **Sign out** in the menu when you finish.
-- When you open **Settings**, the app asks for the password again every time.
-- On the login screen you can tap **Change username** / **Change password** (needs the current password). Changes are saved to Supabase.
-
-**If the client forgets the login (developer):**
-
-1. Open [supabase.com](https://supabase.com) → your project.
-2. **Table Editor** → table **`app_login`**.
-3. Open the row `id = main` — columns **`username`** and **`password`** are stored in plain text so you can unlock the app.
-
----
-
-## 3. First-day checklist (do this once)
-
-1. **Step 1** — Open the website and sign in with **admin** / **admin**.
-2. **Step 2** — Go to **Settings → Cloud sync** and confirm it says connected (your developer may already have set this up).
-3. **Step 3** — Activate email backup once (see section 5 below).
-4. **Step 4** — Use **Calendar** for daily work. Use **Apply default** only when you want to load your saved default schedule.
-
----
-
-## 4. Keep phone and laptop in sync (Cloud)
-
-Cloud sync means your places, employees, and jobs stay the same on every device. This uses a free online account called **Supabase** (you do not need to use it every day).
-
-| Item | Write here / notes |
-|------|--------------------|
-| **Website** | https://supabase.com |
-| **Project name** | ________________________________ |
-| **Project URL** | ________________________________ |
-| **Public API key** | ________________________________ |
-| **Login** | Email & password of the Supabase account owner |
-
-**If Cloud sync is not connected yet (one-time setup):**
-
-1. Open supabase.com and sign in to your project.
-2. Go to **Project Settings → API**.
-3. Copy **Project URL** and the **anon public** key into the table above.
-4. In ArkaTasks: **Settings → Cloud sync** → paste both → **Save & connect**.
-5. Repeat on every phone/laptop that should share the same data.
-
-> You can ask your developer to fill this section and connect the first device for you.
-
----
-
-## 5. Daily full backup (reliable)
-
-The **full** dataset is saved once per day into Supabase (not limited by email size).
-
-| Item | Details |
-|------|---------|
-| **Full backup table** | Supabase → Table Editor → **`app_full_backups`** |
-| **Live working data** | Supabase → **`app_state`** (row `main` → `payload`) |
-| **How often** | About once per day when the app is opened |
-| **Save / restore now** | Settings → Backup & recover → **Full cloud backups** |
-
-**Worst case (data recovery):**
-
-1. Settings → **Full cloud backups** → **Restore** (puts data back on the device and into live `app_state`), or **Download** the JSON file.
-2. Or in Supabase: open a row in **`app_full_backups`**, copy **`payload`**, paste into **`app_state`** → **`payload`** for `id = main`, then open the app and sync.
-
-**Optional email notice** to dcleanmilanoitalia@gmail.com may be summary-only if data is large — do not rely on email alone for full recovery.
-
-**Advanced restore** (On this device / Cloud history) is password-locked in Settings — use only if needed. Prefer **Full cloud backups** for normal recovery.
-
-### Device folder / phone storage (`DCleanArkaTasks`)
-
-Browsers cannot create a Desktop folder by themselves. One-time setup on a laptop:
-
-1. Create a folder on the **Desktop** named **`DCleanArkaTasks`**.
-2. Open the app in **Chrome or Edge** → Settings → **Device folder backup** → **Link Desktop folder** → select that folder.
-3. After that, each day the app is opened, a full JSON file (`dclean-full-backup-YYYY-MM-DD.json`) is written into that folder.
-
-On **phones**, there is no Desktop folder API — the daily full copy downloads into the phone’s **Downloads / Files** storage instead. You can also tap **Save backup now** in Settings.
-
----
-
-## 6. Where your data is kept (all free)
-
-You do not need to manage these storage places day to day. This is only so you know nothing is “lost” in one place.
-
-| Copy | Where it lives |
-|------|----------------|
-| **Working copy** | On each phone/computer (in the browser) |
-| **Device snapshots** | Saved on that same device for quick restore |
-| **Laptop Desktop folder** | **`DCleanArkaTasks`** (after one-time link in Settings) |
-| **Phone file storage** | Downloads / Files (daily JSON download) |
-| **Shared live copy** | Cloud (Supabase) **`app_state`** — shared across devices |
-| **Full daily copies** | Cloud **`app_full_backups`** — disaster recovery |
-| **Cloud history** | Older sync uploads you can restore from |
-| **Email notice** | Gmail (optional; may be summary only) |
-
-**To restore:** Settings → **Backup & recover** → choose a device snapshot, cloud history, or **Import JSON**.
-
----
-
-## 7. Website hosting (for updates — usually developer)
-
-The app website is hosted on **Cloudflare Pages** (free). You only need this if you publish a new version of the site.
-
-| Item | Details |
-|------|---------|
-| **Dashboard** | https://dash.cloudflare.com |
-| **Where to look** | Workers & Pages → **Pages** |
-| **Project name** | dclean-arkatasks *(or as named in your account)* |
-| **Login** | Cloudflare account email & password that owns the site |
-
-> Updates are published by uploading the app’s `out` folder to that Pages project. Ask your developer for help with this.
-
----
-
-## 8. Important reminders
-
-- This app is for the owner / office. Free plans cover normal daily use.
-- If you clear browser data on a phone or PC, that device’s local copy is removed. You can restore from Cloud, email, or **Backup & recover**.
-- Do not post this sheet online or share it widely — it contains access details.
-
----
-
-*Document date: 17 July 2026 · Prepared for DClean (client handoff)*
-
-*Word file: `ArkaTask-Client-Access-Guide.docx` (print as 2 pages, A4).*
 
 ## Light Branch Instructions
 
@@ -334,9 +199,7 @@ The Lite branch runs EXACTLY TWO containers. No more, no fewer.
 - BOTH login types use Google sign-in (Supabase Auth, Google provider):
   1. Owner (user) login.
   2. Employee login.
-- Seed two admin emails in Supabase:
-  - okithaservices@gmail.com
-  - lahiruvid@gmail.com
+- Seed two admin emails in Supabase (the owner's and the developer's Gmail; see `supabase/schema.sql`).
 - Add-employee form: add a Gmail field next to the phone field.
   - The email is the login key.
   - The phone number is only for display and WhatsApp.
@@ -378,9 +241,7 @@ The Lite branch runs EXACTLY TWO containers. No more, no fewer.
 - There are TWO login types, and BOTH use Google SSO:
   1. Employee login.
   2. User (owner) login.
-- Two admin Gmail accounts are set up in Supabase:
-  - okithaservices@gmail.com
-  - lahiruvid@gmail.com
+- Two admin Gmail accounts are set up in Supabase (see `supabase/schema.sql`).
 - Anyone who logs in with either of those two emails gets admin access to the whole system.
 - Employees must be on the Supabase allowlist. Anyone not on the list is refused.
 
@@ -396,20 +257,20 @@ The Lite branch runs EXACTLY TWO containers. No more, no fewer.
 # ALL BRANCHES (Lite, AWS and Oracle)
 
 ## X0. Deployment model and login (every branch)
-- Front end: the Next.js 15 front end is compiled (static export). The output folder `out` is deployed to Cloudflare Pages. The front end NEVER runs in a container and is NEVER served by Nginx.
+- Front end: the Next.js 15 front end in `frontend/` is compiled (static export). The output folder `frontend/out` is deployed to Cloudflare Pages. The front end NEVER runs in a container and is NEVER served by Nginx.
 - Back end: ONLY the back end runs in containers: the Spring Boot services and, on AWS and Oracle, the notification pipeline (Kafka, RabbitMQ and the rest).
   - Lite: AWS EC2 t3.micro (one VM, 2 containers).
   - AWS: AWS.
   - Oracle: Oracle Cloud.
 - Nginx, on every branch, is ONLY the API reverse proxy (with HTTPS).
 - Google SSO sign-in (Supabase Auth, Google provider) on every branch, for BOTH employee and owner logins.
-- The two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com) get admin access on every branch.
+- The two admin Gmails (seeded in `supabase/schema.sql`) get admin access on every branch.
 - JWT is checked on every API call on every branch.
 
 ## X1. Keep every requirement above
 - AWS containers match Oracle exactly (only the platform differs).
 - Google SSO on all three branches, for BOTH employee and owner logins.
-- The two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com) get admin access.
+- The two admin Gmails (seeded in `supabase/schema.sql`) get admin access.
 - JWT checked on every API call.
 
 ## X2. Front-end optimization
@@ -451,7 +312,7 @@ It must contain everything about that branch:
 2. What each container is and what it does.
 3. The deployment platform and plan, with its cost rules (Lite: AWS EC2 t3.micro, stay inside the USD 100 / 183-day credit).
 4. Front-end hosting: Cloudflare Pages (Nginx only proxies API calls).
-5. Google SSO setup in Supabase, including the two admin Gmails (okithaservices@gmail.com, lahiruvid@gmail.com).
+5. Google SSO setup in Supabase, including the two admin Gmails (seeded in `supabase/schema.sql`).
 6. The employee login flow and the owner login flow (both Google SSO).
 7. How JWT is used (checked on every API call).
 8. The load: about 20 staff across 50+ departments.
