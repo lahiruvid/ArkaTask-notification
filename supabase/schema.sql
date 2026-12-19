@@ -1,11 +1,11 @@
 -- =============================================================================
--- ArkaTasks (DClean): Supabase schema. Same file on every branch.
+-- ArkaTasks: Supabase schema. Same file on every branch.
 -- Run it in Supabase -> SQL Editor, or with the "Supabase setup" GitHub workflow.
 -- Safe to re-run.
 --
 -- Sign-in is Google only (Supabase Auth, Google provider). No passwords are stored.
 -- Access order: Google proves the email, then public.access_allowlist decides.
---   admin    -> full access to the owner app (both seeded admin Gmails below)
+--   admin    -> full access to the owner app (the seeded admin Gmails, see below)
 --   employee -> only their own cleaning tiles, through the Spring Boot backend
 -- Anyone not on the allowlist gets nothing: every table below needs an admin or
 -- a security-definer function that checks the allowlist first.
@@ -29,7 +29,7 @@ REVOKE ALL ON SCHEMA app_private FROM PUBLIC, anon, authenticated;
 
 CREATE TABLE IF NOT EXISTS app_private.settings (
   id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  -- Optional. When set (for example 'dclean.it'), employees must use that domain.
+  -- Optional. When set (for example 'example.com'), employees must use that domain.
   -- The admins below are exempt. The allowlist is always checked either way.
   allowed_email_domain TEXT,
   -- Hex SHA-256 of OUTBOX_RELAY_TOKEN (the GitHub secret). Never the token itself.
@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS app_private.settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 INSERT INTO app_private.settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+-- The seeded admin Gmails (lower case). Written by the "Supabase setup" workflow from
+-- the ADMIN_EMAILS GitHub secret, so no real address lives in this file. Re-running
+-- this file keeps the stored list.
+ALTER TABLE app_private.settings ADD COLUMN IF NOT EXISTS seed_admin_emails TEXT[];
 
 -- ---------------------------------------------------------------------------
 -- Allowlist
@@ -54,11 +59,9 @@ CREATE TABLE IF NOT EXISTS public.access_allowlist (
   CHECK (role = 'admin' OR employee_id IS NOT NULL)
 );
 
--- The two admins. Re-running keeps them admins.
-INSERT INTO public.access_allowlist (email, role, display_name) VALUES
-  ('okithaservices@gmail.com', 'admin', 'Okitha Services'),
-  ('lahiruvid@gmail.com', 'admin', 'Lahiru')
-ON CONFLICT (email) DO UPDATE SET role = 'admin', employee_id = NULL, updated_at = NOW();
+-- The admins are not listed here. The "Supabase setup" workflow inserts them from the
+-- ADMIN_EMAILS GitHub secret after this file runs (and records them in
+-- app_private.settings.seed_admin_emails). Running this file by hand keeps existing rows.
 
 -- Email from a Google sign-in only. NULL for anonymous, email/password or phone users,
 -- so a self-registered email address can never match an allowlist row.
@@ -104,13 +107,17 @@ DROP POLICY IF EXISTS "admin_all_access_allowlist" ON public.access_allowlist;
 CREATE POLICY "admin_all_access_allowlist" ON public.access_allowlist
   FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
--- The seeded admins cannot be demoted or removed from the app.
+-- The seeded admins cannot be demoted or removed from the app. The list lives in
+-- app_private.settings (not reachable through the API), so the function runs as its
+-- owner to read it.
 CREATE OR REPLACE FUNCTION app_private.protect_seed_admins()
 RETURNS trigger
-LANGUAGE plpgsql SET search_path = ''
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$
 BEGIN
-  IF OLD.email IN ('okithaservices@gmail.com', 'lahiruvid@gmail.com')
+  IF OLD.email = ANY (COALESCE(
+       (SELECT s.seed_admin_emails FROM app_private.settings s WHERE s.id = 1),
+       ARRAY[]::TEXT[]))
      AND (TG_OP = 'DELETE' OR NEW.role <> 'admin' OR NEW.email <> OLD.email) THEN
     RAISE EXCEPTION 'The seeded admin % cannot be changed or removed', OLD.email;
   END IF;

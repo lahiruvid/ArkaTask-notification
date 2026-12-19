@@ -42,16 +42,16 @@ Outbox relay every 15s replaces Kafka/RabbitMQ.
 ## Auth
 
 - Google SSO for **owner** and **employee** (no passwords, no phone login)
-- Admins: the two admin Gmail accounts seeded in `supabase/schema.sql`
+- Admins: the Gmail accounts in the `ADMIN_EMAILS` GitHub secret (comma-separated). The "Supabase setup" workflow adds them to the allowlist and protects them from being demoted or deleted.
 - Employee Gmail → allowlist; phone = WhatsApp/display only
 - JWT (RS256/ES256) checked on every `/api/*` call; same JWT to Supabase
 
 ## Secrets (names only)
 
-`SSH_PRIVATE_KEY` · `VM_HOST` · `VM_USER` · `GH_TOKEN` · `SUPABASE_URL` · `SUPABASE_ANON_KEY` · `OUTBOX_RELAY_TOKEN` · `GOOGLE_OAUTH_CLIENT_ID` · `GOOGLE_OAUTH_CLIENT_SECRET` · `SUPABASE_ACCESS_TOKEN` · optional: `VM_SSH_KNOWN_HOSTS`, `TLS_CERT_PEM`, `TLS_KEY_PEM`
+`SSH_PRIVATE_KEY` · `VM_HOST` · `VM_USER` · `GH_TOKEN` · `SUPABASE_URL` · `SUPABASE_ANON_KEY` · `OUTBOX_RELAY_TOKEN` · `GOOGLE_OAUTH_CLIENT_ID` · `GOOGLE_OAUTH_CLIENT_SECRET` · `SUPABASE_ACCESS_TOKEN` · `ADMIN_EMAILS` · optional: `VM_SSH_KNOWN_HOSTS`, `TLS_CERT_PEM`, `TLS_KEY_PEM`
 
 Variable: `CORS_ALLOW_ORIGIN`  
-Pages env: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE_URL`
+Pages env: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_BACKUP_EMAIL` (inbox for the daily email backup; empty = off)
 
 Never put `service_role` on the VM or in the front end.
 
@@ -81,7 +81,7 @@ docs/                         demo-lite.html, marketing images, guide script
 | Build output directory | `out` |
 | Node version | from `frontend/.node-version` |
 
-Env: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE_URL`.
+Env: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_BACKUP_EMAIL`.
 
 ## Security
 
@@ -199,7 +199,7 @@ The Lite branch runs EXACTLY TWO containers. No more, no fewer.
 - BOTH login types use Google sign-in (Supabase Auth, Google provider):
   1. Owner (user) login.
   2. Employee login.
-- Seed two admin emails in Supabase (the owner's and the developer's Gmail; see `supabase/schema.sql`).
+- Seed two admin emails in Supabase (the owner's and the developer's Gmail) from the `ADMIN_EMAILS` GitHub secret, never in code.
 - Add-employee form: add a Gmail field next to the phone field.
   - The email is the login key.
   - The phone number is only for display and WhatsApp.
@@ -241,7 +241,7 @@ The Lite branch runs EXACTLY TWO containers. No more, no fewer.
 - There are TWO login types, and BOTH use Google SSO:
   1. Employee login.
   2. User (owner) login.
-- Two admin Gmail accounts are set up in Supabase (see `supabase/schema.sql`).
+- Two admin Gmail accounts are set up in Supabase (from the `ADMIN_EMAILS` GitHub secret).
 - Anyone who logs in with either of those two emails gets admin access to the whole system.
 - Employees must be on the Supabase allowlist. Anyone not on the list is refused.
 
@@ -264,13 +264,13 @@ The Lite branch runs EXACTLY TWO containers. No more, no fewer.
   - Oracle: Oracle Cloud.
 - Nginx, on every branch, is ONLY the API reverse proxy (with HTTPS).
 - Google SSO sign-in (Supabase Auth, Google provider) on every branch, for BOTH employee and owner logins.
-- The two admin Gmails (seeded in `supabase/schema.sql`) get admin access on every branch.
+- The two admin Gmails (from the `ADMIN_EMAILS` secret) get admin access on every branch.
 - JWT is checked on every API call on every branch.
 
 ## X1. Keep every requirement above
 - AWS containers match Oracle exactly (only the platform differs).
 - Google SSO on all three branches, for BOTH employee and owner logins.
-- The two admin Gmails (seeded in `supabase/schema.sql`) get admin access.
+- The two admin Gmails (from the `ADMIN_EMAILS` secret) get admin access.
 - JWT checked on every API call.
 
 ## X2. Front-end optimization
@@ -312,7 +312,7 @@ It must contain everything about that branch:
 2. What each container is and what it does.
 3. The deployment platform and plan, with its cost rules (Lite: AWS EC2 t3.micro, stay inside the USD 100 / 183-day credit).
 4. Front-end hosting: Cloudflare Pages (Nginx only proxies API calls).
-5. Google SSO setup in Supabase, including the two admin Gmails (seeded in `supabase/schema.sql`).
+5. Google SSO setup in Supabase, including the two admin Gmails (set in the `ADMIN_EMAILS` secret).
 6. The employee login flow and the owner login flow (both Google SSO).
 7. How JWT is used (checked on every API call).
 8. The load: about 20 staff across 50+ departments.
