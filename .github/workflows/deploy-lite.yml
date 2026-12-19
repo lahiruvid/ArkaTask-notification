@@ -1,6 +1,7 @@
 # ArkaTasks Lite: push to `light` -> test -> build the app image -> GHCR -> SSH to the
 # AWS EC2 t3.micro VM -> write a locked-down .env -> docker compose up (2 containers).
-# The front end is NOT deployed here: Cloudflare Pages builds `out/` from this branch.
+# The front end is NOT deployed here: Cloudflare Pages builds `frontend/out/` from this branch
+# (Pages project root directory: `frontend`).
 #
 # GitHub Secrets (names only; see README.md "Secrets"):
 #   SSH_PRIVATE_KEY  VM_HOST  VM_USER  GH_TOKEN
@@ -25,6 +26,7 @@ concurrency:
 
 env:
   APP_DIR: ArkaTask-employee-notification
+  FRONTEND_DIR: frontend
   IMAGE_NAME: arkatasks-lite-app
 
 jobs:
@@ -46,9 +48,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version-file: .node-version
+          node-version-file: ${{ env.FRONTEND_DIR }}/.node-version
           cache: npm
+          cache-dependency-path: ${{ env.FRONTEND_DIR }}/package-lock.json
       - name: Front end lint and static build
+        working-directory: ${{ env.FRONTEND_DIR }}
         env:
           NEXT_PUBLIC_API_BASE_URL: https://api.example.invalid
         run: |
